@@ -2,9 +2,9 @@
   "schemaVersion": 1,
   "source": {
     "repository": "https://github.com/elvinzhao10/LazyBuddy",
-    "revision": "000599f347988a0f01d3ee355eeb106b893875d4",
+    "revision": "5b5d950b2a0de0cf1bc8de6506bcf7d744006d59",
     "path": "lazybuddy-plugin/shared/dashboard",
-    "treeSha256": "4631a3963bf39b1f3d1582c8facf8d1965f001d285c45ae34ef0b860a6010f81",
+    "treeSha256": "7a25803fd1d8a49fabca0761f8626aa20172707b544838fb94bf165ec0c00610",
     "localOverlay": true
   },
   "boundary": {
@@ -438,8 +438,8 @@
     },
     {
       "path": "ui/project-shell.css",
-      "bytes": 27887,
-      "sha256": "b92394254349b38b88bd4c49a8814c78c6e2006733a6b78d4236a1f559b15820"
+      "bytes": 27908,
+      "sha256": "071ea0a93144c647c7c202c864469f422ce4ba2e308969166757053885f7956a"
     },
     {
       "path": "ui/project-shell.html",

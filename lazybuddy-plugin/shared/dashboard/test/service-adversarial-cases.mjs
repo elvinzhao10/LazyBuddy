@@ -4,6 +4,7 @@ import { fork, spawn } from 'node:child_process';
 import { mkdir, writeFile, readFile, rename, symlink, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createConnection } from 'node:net';
+import { createServer } from 'node:http';
 import { serviceFixture, serviceCLI, resource, http } from './service-fixture.mjs';
 import { fixture, processCall, filesBelow } from './command-fixture.mjs';
 import { binding } from '../service-lifecycle.mjs';
@@ -67,7 +68,9 @@ test('signed stale and PID-start-forged receipts cannot authorize stop; idle soc
     try {
       for (const patch of [{ started: 'forged start' }, { pid: 99999999 }]) {
         const receipt = JSON.parse(original); Object.assign(receipt.identity, patch); receipt.signature = sign(credential, receipt.identity);
-        await writeFile(f.receiptPath(), JSON.stringify(receipt)); assert.equal((await f.cli('status')).code, 65); assert.equal((await f.cli('stop')).code, 65);
+        const forged = JSON.stringify(receipt);
+        await writeFile(f.receiptPath(), forged); assert.equal((await f.cli('status')).code, 65); assert.equal((await f.cli('stop')).code, 65);
+        assert.equal(await readFile(f.receiptPath(), 'utf8'), forged, 'refusal must preserve the receipt');
         assert.equal((await f.request('/api/snapshot')).status, 200);
       }
     } finally { await writeFile(f.receiptPath(), original); }
@@ -77,6 +80,33 @@ test('signed stale and PID-start-forged receipts cannot authorize stop; idle soc
     await new Promise(resolve => setTimeout(resolve, 5500));
     assert.equal((await f.request('/api/snapshot')).status, 200);
     await resource({ action: 'socket-flood-complete', connections: sockets.length, snapshot_status: 200 });
+    for (const socket of sockets) socket.destroy();
+    assert.equal((await f.cli('stop')).code, 0);
+    const stale = JSON.parse(original);
+    stale.identity.pid = 99999999;
+    stale.signature = sign(credential, stale.identity);
+    await writeFile(f.receiptPath(), JSON.stringify(stale), { mode: 0o600 });
+    const status = await f.cli('status');
+    assert.equal(status.code, 0, status.stderr);
+    assert.equal(JSON.parse(status.stdout).status, 'stopped');
+    const stop = await f.cli('stop');
+    assert.equal(stop.code, 0, stop.stderr);
+    assert.equal(JSON.parse(stop.stdout).cleanup, 'already-absent');
+    // An unrelated HTTP listener on the old port must survive recovery.
+    const sentinel = createServer((request, response) => {
+      assert.equal(request.headers['x-dashboard-bootstrap'], undefined);
+      response.end('unrelated listener');
+    });
+    await new Promise((resolve, reject) => {
+      sentinel.once('error', reject);
+      sentinel.listen(stale.identity.port, '127.0.0.1', resolve);
+    });
+    try {
+      await writeFile(f.receiptPath(), JSON.stringify(stale), { mode: 0o600 });
+      const recovered = await f.start();
+      assert.notEqual(recovered.identity.port, stale.identity.port);
+      assert.equal((await http(`http://127.0.0.1:${stale.identity.port}`, '/')).value, 'unrelated listener');
+    } finally { await new Promise(resolve => sentinel.close(resolve)); }
   } finally { for (const socket of sockets) socket.destroy(); await f.cleanup(); }
 });
 

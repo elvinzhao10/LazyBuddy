@@ -340,7 +340,7 @@ body:has(.project-shell[data-initialized='true']) > main > footer { flex: 0 0 au
     display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr);
     inline-size: min(100%, calc(3 * var(--density-control))); margin-inline-start: auto;
   }
-  .project-shell .lb-topbar-actions > button { min-inline-size: 0; padding-inline: 0; }
+  .project-shell .lb-topbar-actions > button { min-inline-size: var(--density-control); padding-inline: 0; }
   .project-shell .lb-sidebar .lb-sidebar-destinations { grid-template-columns: minmax(0, 1fr); }
   .project-shell .lb-sidebar[data-collapsed='true'] .lb-sidebar-group-items { grid-template-columns: repeat(2,minmax(0,1fr)); }
 }

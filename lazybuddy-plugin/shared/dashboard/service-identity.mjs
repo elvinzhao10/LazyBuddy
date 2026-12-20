@@ -44,6 +44,31 @@ export async function writePrivate(path, value) {
   const handle = await open(path, 'wx', 0o600);
   try { await handle.writeFile(value); await handle.sync(); } finally { await handle.close(); }
 }
+// A missing claimed PID is not proof that the signed endpoint is absent.
+// The dashboard always rejects this unauthenticated challenge. A successful
+// response belongs to a different HTTP listener, allowing new-port recovery.
+// Never transmit the stored bootstrap credential on this recovery probe.
+async function verifyAbsentEndpoint(port) {
+  const origin = `http://127.0.0.1:${port}`;
+  await new Promise((resolve, reject) => {
+    const req = request(`${origin}/internal/challenge`, {
+      method: 'POST', headers: { origin, 'content-type': 'application/json', 'content-length': 2 },
+      agent: false,
+    }, response => {
+      clearTimeout(timer);
+      if (response.statusCode >= 200 && response.statusCode < 300) resolve();
+      else reject(new ServiceError('IDENTITY_MISMATCH', 409));
+      response.destroy();
+    });
+    const timer = setTimeout(() => req.destroy(new ServiceError('IDENTITY_INSPECTION_FAILED', 409)), inspectionLimits.timeout);
+    req.once('error', error => {
+      clearTimeout(timer);
+      if (error.code === 'ECONNREFUSED') resolve();
+      else reject(new ServiceError('IDENTITY_INSPECTION_FAILED', 409));
+    });
+    req.end('{}');
+  });
+}
 export async function readReceipt(options) {
   let raw;
   try { raw = await privateRead(options.directory, 'receipt.json'); }
@@ -65,7 +90,10 @@ export async function readReceipt(options) {
     try {
       process.kill(identity.pid, 0);
     } catch (error) {
-      if (error.code === 'ESRCH') return { identity, credential, absent: true };
+      if (error.code === 'ESRCH') {
+        await verifyAbsentEndpoint(identity.port);
+        return { identity, credential, absent: true };
+      }
       throw new ServiceError('IDENTITY_INSPECTION_FAILED', 409);
     }
   }
