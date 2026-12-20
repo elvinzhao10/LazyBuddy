@@ -1,5 +1,10 @@
 # LazyBuddy Plugin Changelog
 
+## [2.0.1]
+
+- Make portable asset inventory ordering deterministic across platforms.
+- Align the current package and runtime versions.
+
 ## [2.0.0] — Release candidate
 
 - Visual project workspace for engineering, research and operations.

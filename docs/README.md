@@ -1,6 +1,6 @@
 # Technical architecture guide
 
-## Start here for 2.0.0
+## Start here for 2.0.1
 
 [Host versions and observed compatibility](reference/host-status-2.0.0.md).
 
@@ -15,8 +15,8 @@
 The sections below include architectural and historical references. The release notes identify the latest candidate and its validation boundary.
 
 
-The current package version is [v2.0.0](../RELEASE_NOTES.md). Package
-verification and fresh native-host acceptance are separate. The [2.0.0 host status](reference/host-status-2.0.0.md) records current documented versions and observations. The October audit remains a historical record.
+The current package version is [v2.0.1](../RELEASE_NOTES.md). Package
+verification and fresh native-host acceptance are separate. The [2.0.0 host status](reference/host-status-2.0.0.md) records documented versions and observations. The October audit remains a historical record.
 
 This tree explains how LazyBuddy is built. It is a source-reading guide, not
 an installation manual: each page names the executable boundary, the data it

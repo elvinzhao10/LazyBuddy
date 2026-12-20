@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "version": "2.0.0",
+  "version": "2.0.1",
   "identity": {
     "marketplace": "lazybuddy",
     "owner": "LazyBuddy",
@@ -8,9 +8,9 @@
     "codebuddy_install_id": "lazybuddy@lazybuddy"
   },
   "artifacts": {
-    ".codebuddy-plugin/marketplace.json": "a18961935f57c286ff50c909bbbd8264e26d9d7830e558508947718757eb3c2c",
-    "lazybuddy-plugin/.codebuddy-plugin/plugin.json": "671eaeec2fecf8f526c71a0d047290bcf3418b297f63e4d48fc93a5401460bae",
-    "lazybuddy-plugin/.workbuddy-plugin/plugin.json": "acbc459e64e630564b64f747d3f142b6f456f672ce8b4733859a905f0684f4e1"
+    ".codebuddy-plugin/marketplace.json": "8f41fd12121abe4860ff1222a123a79c7e100ae4f88ca5d7bd34357d6a1cf741",
+    "lazybuddy-plugin/.codebuddy-plugin/plugin.json": "f1cf50882f4633648160fc3a842e85113016340d42abe687d0c745f607b39cc4",
+    "lazybuddy-plugin/.workbuddy-plugin/plugin.json": "d3bf663004b6250c323bc1947ee9019fae2eff01516d062ac524882673a942a4"
   },
   "payload": {
     "roots": [
@@ -24,7 +24,7 @@
       ".mcp.json"
     ],
     "file_count": 67,
-    "inventory_sha256": "1ca8ebc3eb13c0abc9e4e3fc5979162c3fd5833ab1e84ea656fd483f6d3543c5"
+    "inventory_sha256": "3501325cb715f9c4fe9658ca478c98b22118267e28f40c5a1c368bc5db27e9d8"
   },
   "default_routes": {
     "codebuddy-ide": "codebuddy-marketplace",

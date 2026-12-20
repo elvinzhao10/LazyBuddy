@@ -2,7 +2,7 @@
 set -euo pipefail
 
 PLUGIN_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-EXPECTED_VERSION="2.0.0"
+EXPECTED_VERSION="2.0.1"
 REQUEST='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}'
 
 for server in run-ledger verification status-dashboard context-graph code-intel docs lsp; do
@@ -107,4 +107,4 @@ assert {
     for match in re.findall(pattern, stale_badge, flags=re.IGNORECASE)
 } == {"1.0.2"}, "stale public release badges must remain detectable"
 PY
-printf 'v2.0.0 runtime version regression: PASS\n'
+printf 'v2.0.1 runtime version regression: PASS\n'

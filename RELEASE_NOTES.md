@@ -1,3 +1,34 @@
+# LazyBuddy v2.0.1
+
+This patch release retains the 2.0 workflow and fixes deterministic portable-asset inventory ordering for package verification on macOS.
+
+## Eval-driven fixes
+
+- Sort the asset inventory consistently across filesystems so package verification can compare the same ordered manifest.
+- Align the current package version, runtime announcements, machine status and installation links.
+
+## Measured efficiency
+
+No new performance claim is made for this patch. See the [2.0 professional-work evaluation](docs/reference/evaluation-2.0.0.md) for earlier matched measurements.
+
+## Host capability matrix
+
+The [2.0 host compatibility guide](docs/reference/host-status-2.0.0.md) records the previously observed host routes. Package verification and native host acceptance remain separate.
+
+## Migration and upgrade
+
+Use the verified v2.0.1 archive or pinned tag and the [installation guide](docs/03-install-and-host-verification.md). Keep the previous package and receipt.
+
+## Known risks
+
+Native host discovery and activation depend on the installed client build. Use a disposable workspace for initial acceptance.
+
+## Rollback
+
+Use the documented receipt-aware rollback route. Retain project files and user settings.
+
+## Prior release notes
+
 # LazyBuddy v2.0.0
 
 [2.0 professional-work evaluation](docs/reference/evaluation-2.0.0.md) covers the post-release matched hosted benchmark and iterative delivery results.

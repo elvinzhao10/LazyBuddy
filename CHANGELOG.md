@@ -1,5 +1,10 @@
 # Changelog
 
+## [2.0.1]
+
+- Make portable asset inventory ordering deterministic across platforms.
+- Align package, runtime and installation references for the patch release.
+
 ## [2.0.0] — Release candidate
 
 - Visual project workspace for engineering, research and operations.

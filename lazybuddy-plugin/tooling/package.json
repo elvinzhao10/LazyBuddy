@@ -1,6 +1,6 @@
 {
   "name": "@lazyseries/lazybuddy-tooling",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "private": true,
   "description": "Locked package-owned tooling foundation for LazyBuddy.",
   "engines": {

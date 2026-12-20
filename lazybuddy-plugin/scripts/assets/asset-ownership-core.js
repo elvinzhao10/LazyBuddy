@@ -112,7 +112,7 @@ function collectEntries(sourceRoot, manifest) {
     if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error(`source asset root is linked or not a directory: ${source}`);
     walk(absolute, '', rule);
   }
-  return entries.sort((left, right) => left.path.localeCompare(right.path));
+  return entries.sort((left, right) => left.path < right.path ? -1 : left.path > right.path ? 1 : 0);
 }
 
 function same(left, right) {

@@ -6,7 +6,7 @@
 
 LazySeries helps you research, plan, build, review and hand off work with your existing assistant. Ask in natural language. Larger tasks can use native parallel workers, a shared project record and an interactive Canvas. Simple tasks stay direct.
 
-**Current release v2.0.0** brings the six LazySeries integrations to one visual project workspace. The assistant stays in your chosen app, using its native tools and worker capabilities.
+**Current release v2.0.1** brings the six LazySeries integrations to one visual project workspace. The assistant stays in your chosen app, using its native tools and worker capabilities.
 
 [Get started](#get-started) · [Dashboard](#dashboard) · [Workflow examples](docs/reference/workflows-2.0.0.md) · [Host setup](#host-setup) · [Documentation](docs/README.md) · [Release notes](RELEASE_NOTES.md)
 
@@ -44,15 +44,15 @@ Agents shows native worker observations, recorded outcomes and linked run detail
 
 **Requirements:** Node.js **24** (recommended) or **22**, Git, and **Python 3.11+**.
 
-**Install:** use the [v2.0.0 release page](https://github.com/elvinzhao10/LazyBuddy/releases/tag/v2.0.0) when the tag and assets are available. Check `SHA256SUMS` before using the archive. The [installation guide](docs/03-install-and-host-verification.md) covers the native host route, upgrade and recovery.
+**Install:** use the [v2.0.1 release page](https://github.com/elvinzhao10/LazyBuddy/releases/tag/v2.0.1) when the tag and assets are available. Check `SHA256SUMS` before using the archive. The [installation guide](docs/03-install-and-host-verification.md) covers the native host route, upgrade and recovery.
 
 For guided setup, paste this into your assistant:
 
 ```text
 Help me set up LazyBuddy for this project:
-https://github.com/elvinzhao10/LazyBuddy/tree/v2.0.0
+https://github.com/elvinzhao10/LazyBuddy/tree/v2.0.1
 Follow AGENTS.md and the installation guide for my app.
-Use the official v2.0.0 tag and the verified release archive.
+Use the official v2.0.1 tag and the verified release archive.
 Explain the setup and confirm the integration in a fresh session.
 ```
 
@@ -99,7 +99,7 @@ See the [2.0 professional-work evaluation](docs/reference/evaluation-2.0.0.md) f
 - [Everyday workflows](docs/04-workflow-playbooks.md)
 - [Dashboard and package capabilities](docs/README.md)
 - [Update, recover, or remove an installation](docs/reference/host-routes.md)
-- [What changed in 2.0.0](RELEASE_NOTES.md)
+- [What changed in 2.0.1](RELEASE_NOTES.md)
 
 ## LazySeries family
 
