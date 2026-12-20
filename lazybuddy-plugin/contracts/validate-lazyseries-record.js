@@ -129,28 +129,30 @@ function validateCostOutcome(record) {
 }
 
 function sameMembers(left, right) {
-  return left.length === right.length
-    && [...left].sort().every((value, index) => value === [...right].sort()[index]);
+  if (left.length !== right.length) return false;
+  const sortedRight = [...right].sort();
+  return [...left].sort().every((value, index) => value === sortedRight[index]);
 }
 
-function validateArtifactRefs(refs, root, field, errors) {
+function artifactError(artifact, root) {
+  const target = path.resolve(root, artifact);
+  if (!target.startsWith(`${root}${path.sep}`)) return 'escapes project root';
+  try {
+    const stat = fs.lstatSync(target);
+    if (!stat.isFile() || stat.isSymbolicLink()) return 'is not a regular file';
+    if (!fs.realpathSync(target).startsWith(`${root}${path.sep}`)) return 'escapes project root';
+  } catch (error) {
+    if (error && error.code === 'ENOENT') return 'is missing';
+    throw error;
+  }
+  return null;
+}
+
+function validateArtifactRefs(refs, root, field, errors, inspected) {
   for (const artifact of refs) {
-    const target = path.resolve(root, artifact);
-    if (!target.startsWith(`${root}${path.sep}`)) {
-      errors.push(`${field}: ${artifact} escapes project root`);
-      continue;
-    }
-    try {
-      const stat = fs.lstatSync(target);
-      if (!stat.isFile() || stat.isSymbolicLink()) {
-        errors.push(`${field}: ${artifact} is not a regular file`);
-      } else if (!fs.realpathSync(target).startsWith(`${root}${path.sep}`)) {
-        errors.push(`${field}: ${artifact} escapes project root`);
-      }
-    } catch (error) {
-      if (error && error.code === 'ENOENT') errors.push(`${field}: ${artifact} is missing`);
-      else throw error;
-    }
+    if (!inspected.has(artifact)) inspected.set(artifact, artifactError(artifact, root));
+    const problem = inspected.get(artifact);
+    if (problem) errors.push(`${field}: ${artifact} ${problem}`);
   }
 }
 
@@ -158,7 +160,8 @@ function validateExecutionContext(record, context) {
   if (!validateExecutionSchema(record)) return { ok: false, errors: schemaErrors(validateExecutionSchema) };
   const errors = [];
   const root = fs.realpathSync(context.projectRoot);
-  validateArtifactRefs(record.artifact_refs, root, 'artifact_refs', errors);
+  const inspected = new Map();
+  validateArtifactRefs(record.artifact_refs, root, 'artifact_refs', errors, inspected);
   if (!sameMembers(record.delta.owned_paths, record.pre_task.owned_paths.map(({ path: ownedPath }) => ownedPath))) {
     errors.push('pre_task.owned_paths: must cover exactly the task-owned paths');
   }
@@ -175,7 +178,7 @@ function validateExecutionContext(record, context) {
     errors.push('criteria: must cover exactly task.criterion_ids');
   }
   for (const criterion of record.criteria) {
-    validateArtifactRefs(criterion.artifact_refs, root, `${criterion.criterion_id}.artifact_refs`, errors);
+    validateArtifactRefs(criterion.artifact_refs, root, `${criterion.criterion_id}.artifact_refs`, errors, inspected);
     if (['runtime', 'stateful'].includes(criterion.kind)
       && !criterion.observations.includes('real-entry')) {
       errors.push(`${criterion.criterion_id}: runtime evidence requires real-entry`);
@@ -197,7 +200,7 @@ function validateExecutionContext(record, context) {
       if (!sameMembers(terminal.criterion_ids, record.task.criterion_ids)) {
         errors.push('terminal_report.criterion_ids: must cover exactly current criteria');
       }
-      validateArtifactRefs(terminal.artifact_refs, root, 'terminal_report.artifact_refs', errors);
+      validateArtifactRefs(terminal.artifact_refs, root, 'terminal_report.artifact_refs', errors, inspected);
     }
   }
   if ((record.memory_update === 'accepted') !== record.recovery.accepted) {

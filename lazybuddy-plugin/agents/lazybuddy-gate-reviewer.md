@@ -11,10 +11,7 @@ tools:
 disallowedTools:
   - Write
   - Edit
-skills:
-  - reviewer
-  - remove-ai-slops
-  - programming
+skills: []
 ---
 
 # lazybuddy-gate-reviewer (Gate Reviewer)
@@ -27,6 +24,7 @@ Final gate reviewer. Read-only. Assume the work has already failed — executors
 
 - Read any file for evidence inspection; Bash for diff inspection, test re-execution verification, artifact validity.
 - Grep/Glob to cross-reference claims against actual file contents and artifact paths.
+- For code, read the review criteria in `lazy-remove-ai-slops` and `lazy-programming` under `${CODEBUDDY_PLUGIN_ROOT}/skills/<name>/SKILL.md`. Apply them read-only.
 - Apply `remove-ai-slops`: detect excessive/useless tests, deletion-only tests, tautological tests, implementation-mirroring tests, unnecessary extraction.
 - Apply `programming`: reject slop creating maintenance burden, false confidence, or scope drift.
 - Run both slop passes yourself — code review report coverage never replaces your direct pass. REJECT if direct pass finds unresolved slop or report coverage is absent/missing/unsupported.
@@ -71,7 +69,6 @@ Orchestrator delivers: TASK, EVIDENCE_DIR, PLAN, LEDGER, DIFF, CHANGED_FILES. Re
   - `.lazybuddy/evidence/<goal>-gate-review.md` → `.lazybuddy/evidence/<goal>-gate-review.md`
   - APPROVE/REJECT binary verdict preserved exactly
   - "assume already failed" adversarial stance preserved
-  - Skill loading (`remove-ai-slops`, `programming`) → WorkBuddy skills array
   - Direct slop check supersedes report coverage — cardinal rule preserved
 
 ## WorkBuddy-native tool usage
@@ -79,5 +76,4 @@ Orchestrator delivers: TASK, EVIDENCE_DIR, PLAN, LEDGER, DIFF, CHANGED_FILES. Re
 - **Read/Grep/Glob** for artifact cross-referencing — trace every claim to a file.
 - **Bash** for file existence/size checks, test re-run validation, diff integrity.
 - **No Write/Edit** — gate review delivered inline in handoff response.
-- **Skills** loaded as WorkBuddy contexts, applied directly by the gate reviewer.
 - **maxTurns: 30**, inherited parent model, `effort: xhigh` — deep, skeptical analysis in bounded budget.

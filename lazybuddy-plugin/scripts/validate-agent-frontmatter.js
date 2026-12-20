@@ -58,6 +58,7 @@ function parseFrontmatter(text, filename) {
       if (!activeList) refuse(`${filename}:${lineNumber}: list item without a list field`);
       const item = line.slice(4).trim();
       if (!item) refuse(`${filename}:${lineNumber}: list item is empty`);
+      data[activeList] ??= [];
       data[activeList].push(item);
       continue;
     }
@@ -69,7 +70,7 @@ function parseFrontmatter(text, filename) {
       data[key] = parseScalar(rawValue, filename, lineNumber);
       activeList = null;
     } else {
-      data[key] = [];
+      data[key] = null;
       activeList = key;
     }
   }
@@ -102,7 +103,7 @@ function validateAgent(filePath) {
   if (!Number.isSafeInteger(data.maxTurns) || data.maxTurns <= 0) refuse(`${filename}: maxTurns must be a positive integer`);
   requireList(data.tools, 'tools', filename);
   requireList(data.disallowedTools, 'disallowedTools', filename, true);
-  requireList(data.skills, 'skills', filename);
+  requireList(data.skills, 'skills', filename, true);
   if (Object.hasOwn(data, 'memory')) requireString(data.memory, 'memory', filename, MEMORY_SCOPES);
   if (data.name !== filename.slice(0, -3)) refuse(`${filename}: name must match filename`);
   if (!EXPECTED_NAMES.has(data.name)) refuse(`${filename}: unexpected agent name ${data.name}`);

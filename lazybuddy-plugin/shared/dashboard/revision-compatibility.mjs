@@ -39,3 +39,19 @@ export function crossesCompatibleRevisions(records, attempt, currentRevision) {
   }
   return revision === currentRevision;
 }
+
+export function bindPlanRevision(input) {
+  let records;
+  return attempt => {
+    if (attempt.plan_revision === input.plan_revision) return true;
+    if (records === undefined) {
+      try {
+        records = validateTransitions(input);
+      } catch (error) {
+        if (!(error instanceof ContractError)) throw error;
+        records = [];
+      }
+    }
+    return crossesCompatibleRevisions(records, attempt, input.plan_revision);
+  };
+}

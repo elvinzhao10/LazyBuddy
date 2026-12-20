@@ -52,7 +52,9 @@ root = Path(sys.argv[1])
 code = json.loads((root / ".codebuddy-plugin/plugin.json").read_text(encoding="utf-8"))
 work = json.loads((root / ".workbuddy-plugin/plugin.json").read_text(encoding="utf-8"))
 descriptor = code["userConfig"]["mcp_mode"]
-assert set(descriptor) == {"description", "sensitive"}
+assert set(descriptor) == {"type", "title", "description", "sensitive"}
+assert descriptor["type"] == "string"
+assert descriptor["title"] == "MCP mode"
 assert descriptor["sensitive"] is False
 assert "userConfig" not in work
 assert "lspServers" not in work

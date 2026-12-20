@@ -9,7 +9,7 @@ stays with the T02 contract/model/CLI command route.
 | --- | --- |
 | [paths.mjs](paths.mjs) | Registration path policy (reuses the shared contract rules, protects the neutral `.lazyseries` registry) and bounded, symlink-refusing reads with typed codes. |
 | [index.mjs](index.mjs) | Deterministic scan of `.lazybuddy/runs/<run>/{artifacts,evidence,verification}` plus registered artifacts, research source paths and observation links; status and preview classification. |
-| [preview.mjs](preview.mjs) | Safe Markdown/image/text/JSON previews as inert JSON data; allowlist Markdown rendering that strips HTML, dangerous elements and `javascript:` URLs; original-file links preserved. |
+| [preview.mjs](preview.mjs) | Safe Markdown, image, text, and JSON previews with original-file links. CSV and TSV use bounded plain text. Markdown rendering strips HTML, dangerous elements, and `javascript:` URLs. |
 | [register.mjs](register.mjs) | Composes `artifact.register` commands with digest, size, symlink and path prechecks. Acceptance happens only through the real model/CLI command route. |
 | [research.mjs](research.mjs) | Research composition helpers and the fail-closed promotion view: research grants no verification, accepts no requirement, and reaches content only through a proposal. |
 | [query.mjs](query.mjs) | Deterministic pagination with totals/coverage and relationship queries from task, gate, plan, feature and the global index (consumed by the UI at T19). |

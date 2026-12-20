@@ -1,6 +1,4 @@
-import { element, statusChip } from './components.mjs';
-import { createGitMetricsView } from './git-metrics-view.mjs';
-import { createEvidenceView } from './evidence-view.mjs';
+import { button, element, statusChip } from './components.mjs';
 import { createLazyDetail, scopePage } from './project-view-primitives.mjs';
 import { createProjectView } from './project-destination.mjs';
 import { createPlansView } from './plans-destination.mjs';
@@ -72,7 +70,7 @@ function createHealthDestination({ adapter }) {
 }
 
 export function createLiveProjectViews({ project, adapter, runElement = null, runId = null, runSnapshot = null,
-  onDestinationRequest = null, onOpenItem = null, onOpenPlan = null }) {
+  onDestinationRequest = null, onOpenItem = null, onOpenPlan = null, onReturnToPlans = null, onOpenRunControls = null }) {
   const projectView = createProjectView(project, { adapter });
   let plans;
   // A plan opens as an in-place item location when the shell provides the
@@ -81,44 +79,92 @@ export function createLiveProjectViews({ project, adapter, runElement = null, ru
     if (onOpenPlan) { onOpenPlan(planId); return; }
     plans?.open(planId); onDestinationRequest?.('plans');
   };
-  const execution = createExecutionDestination(project, { runElement, runId, runSnapshot, onBackPlan(planId) {
-    openPlanLocation(planId);
-  } });
-  plans = createPlansView(project, { adapter,
-    onEditProject() { onDestinationRequest?.('project'); projectView.openEditor(); },
+  const execution = createExecutionDestination({ runElement, runId, runSnapshot, repositoryKey: project.repository_key,
+    onOpenRunControls, onOpenItem, onBackPlan: openPlanLocation,
+    onBackRun: onDestinationRequest && (() => onDestinationRequest('execution')),
+    isLinkedPlan(link) {
+      const plan = project.plans.find(entry => entry.id === link.planId);
+      return plan?.native_runs?.some(run => run.runtime === project.runtime
+        && run.run_id === link.runId && run.native_project_id === link.nativeProjectId);
+    } });
+  plans = createPlansView(project, { adapter, runSnapshot,
+    onOpenPlan, onReturnToPlans,
+    onEditProject(plan, task) { onDestinationRequest?.('project'); void projectView.openEditor(plan, task); },
     onOpenEvidence: openEvidencePath,
     onOpenRun(selection) {
-    execution.openRun(selection); onDestinationRequest?.('execution');
-  } });
-  const git = createLazyDetail({ label: 'Git and metrics', load: () => adapter.detail('git'),
-    compose: payload => createGitMetricsView(payload) });
-  const evidence = createLazyDetail({ label: 'Evidence', load: () => adapter.detail('evidence'), compose: fixture => createEvidenceView({ fixture,
+      const item = onOpenItem && (selection.taskId
+        ? execution.locationForTask(selection) : execution.locationForRun(selection));
+      if (item) { onOpenItem(item); return; }
+      execution.openRun(selection); onDestinationRequest?.('execution');
+    } });
+  const git = createLazyDetail({ label: 'Git and metrics',
+    load: () => Promise.all([adapter.detail('git'), import('./git-metrics-view.mjs')]),
+    compose: ([payload, { createGitMetricsView }]) => createGitMetricsView(payload) });
+  const evidence = createLazyDetail({ label: 'Evidence',
+    load: () => Promise.all([adapter.detail('evidence'), import('./evidence-view.mjs')]),
+    compose: ([fixture, { createEvidenceView }]) => createEvidenceView({ fixture,
     loadPage: scopePage, loadPreview: entry => adapter.previewArtifact(entry.id) }) });
   git.update(project); evidence.update(project);
+  const evidenceItem = element('article', 'evidence-item stack');
+  evidenceItem.tabIndex = -1;
+  evidenceItem.setAttribute('aria-label', 'Evidence preview');
+  const registered = id => project.artifacts?.find(record => record.id === id);
+  function evidenceLocation(artifactId) {
+    const record = registered(artifactId);
+    if (!record) return null;
+    async function enter() {
+      const loading = element('p', 'meta', 'Loading evidence…');
+      loading.setAttribute('role', 'status');
+      const actions = element('div', 'cluster');
+      if (onDestinationRequest) actions.append(button('All evidence', () => onDestinationRequest('evidence')));
+      evidenceItem.replaceChildren(loading, actions);
+      evidenceItem.focus({ preventScroll: true });
+      const current = () => registered(artifactId)?.path === record.path;
+      if (!current()) { loading.textContent = 'This artifact is no longer registered.'; return; }
+      try {
+        const [preview, { registeredEvidenceReader }] = await Promise.all([
+          adapter.previewArtifact(artifactId, { registered: true }), import('./evidence-view.mjs'),
+        ]);
+        if (!evidenceItem.contains(loading)) return;
+        if (!current() || preview?.artifact_id !== artifactId || preview.source_path !== record.path) {
+          loading.textContent = 'The preview does not match this registration.';
+          return;
+        }
+        evidenceItem.prepend(registeredEvidenceReader(record, preview));
+        loading.remove();
+      } catch (error) {
+        loading.textContent = `Evidence unavailable · ${error?.body?.code ?? error?.code ?? 'Could not load preview'}`;
+      }
+      actions.prepend(button('Refresh preview', enter));
+    }
+    return { id: `evidence:${artifactId}`, artifactId, title: record.path.split('/').at(-1),
+      destination: 'evidence', content: evidenceItem, enter };
+  }
+  evidence.locationForArtifact = evidenceLocation;
   async function openEvidencePath(path) {
-    // Opening a retained artifact from research navigates in place to an
-    // evidence item location focused on that artifact when the shell routes
-    // items; the destination-level fallback keeps the pre-location behavior.
+    const record = project.artifacts?.find(artifact => artifact.path === path);
+    const enter = async () => (await evidence.activate())?.openPath(path);
     if (onOpenItem) {
-      onOpenItem({ id: `evidence:${path}`, title: `Evidence · ${path}`, destination: 'evidence', content: evidence.element,
-        enter: async () => {
-          const view = await evidence.activate();
-          const entry = view?.getFixture().entries.find(candidate => candidate.path === path);
-          if (entry) { await view.select(entry.id); view.focusRow(entry.id); }
-        } });
+      onOpenItem(record ? evidenceLocation(record.id) : { id: `evidence-path:${path}`, title: path.split('/').at(-1),
+        destination: 'evidence', content: evidence.element, enter });
       return;
     }
     onDestinationRequest?.('evidence');
-    const view = await evidence.activate();
-    const entry = view?.getFixture().entries.find(candidate => candidate.path === path);
-    if (entry) { await view.select(entry.id); view.focusRow(entry.id); }
+    await enter();
   }
   const research = createResearchView(project, { adapter, onOpenEvidence: openEvidencePath });
   const health = createHealthDestination({ adapter });
   const views = { project: projectView, plans, execution, git, evidence, research, health };
-  return { views, openPlan(planId) { openPlanLocation(planId); }, updateRun(next) {
+  return { views, evidenceLocation, openPlan(planId) { openPlanLocation(planId); }, refreshExecutionClock: execution.refreshClock, updateRun(next) {
     execution.updateRun(next);
+    plans.updateRun(next);
+  }, updateNativeWorkers(activity) {
+    execution.updateNativeWorkers(activity);
+  }, clearWorkflowRun() {
+    execution.invalidateRunLinks();
+    plans.updateRun(null);
   }, update(next) {
+    project = next;
     for (const view of Object.values(views)) view?.update?.(next);
   } };
 }

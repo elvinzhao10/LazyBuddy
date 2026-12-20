@@ -168,7 +168,7 @@ def classify_adaptive_decision(request: str, context: dict | None = None) -> dic
                 required_approval=required_approval, stale_material=[],
                 substitutions=substitutions,
             )),
-            risk_level(request, context_values, current_policy.mode),
+            risk_level(request, context_values, current_policy),
         )
         if not compatible:
             prior_policy = None
@@ -222,7 +222,7 @@ def classify_adaptive_decision(request: str, context: dict | None = None) -> dic
         "requestDigest": fingerprints["requestDigest"],
         "responsibilities": policy.responsibilities,
         "revisionFingerprint": fingerprints["revisionFingerprint"],
-        "risk": risk_level(request, context_values, policy.mode),
+        "risk": risk_level(request, context_values, policy),
         "scopeFingerprint": fingerprints["scopeFingerprint"],
         "stages": policy.stages,
         "verificationLevel": policy.verification_level,

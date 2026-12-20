@@ -9,7 +9,18 @@ export function adaptRuntime(source, runId) {
     const advisoryTool = [undefined, 'post_tool_use_failure'].includes(value.event)
       && typeof value.tool === 'string' && value.tool.length > 0 && value.tool.length <= 160;
     const advisoryStop = value.event === 'stop_failure';
-    if (source.kind === 'legacy' && value.run_id === undefined && (advisoryTool || advisoryStop)
+    const synthesizedPermission = value.event === 'permission_request'
+      && value.synthesized === 'dsh-pre-tool-use' && value.degraded === true
+      && typeof value.request_id === 'string' && /^dsh-synthetic-/.test(value.request_id) && value.request_id.length <= 160
+      && typeof value.tool_name === 'string' && value.tool_name.length > 0 && value.tool_name.length <= 160
+      && Object.keys(value).every(key => ['event', 'synthesized', 'request_id', 'tool_name', 'timestamp', 'degraded'].includes(key));
+    if (source.kind === 'legacy' && value.run_id === undefined && synthesizedPermission
+      && typeof value.timestamp === 'string' && Number.isFinite(Date.parse(value.timestamp))) {
+      // The native bridge records policy-checked calls in the bound run's ledger.
+      // These synthesized observations have no permission or completion authority.
+      value = { run_id: runId, event: 'permission-request', ts: value.timestamp,
+        request_id: value.request_id, tool_name: value.tool_name, synthesized: value.synthesized, degraded: true };
+    } else if (source.kind === 'legacy' && value.run_id === undefined && (advisoryTool || advisoryStop)
       && typeof value.timestamp === 'string' && Number.isFinite(Date.parse(value.timestamp))
       && Object.keys(value).every(key => ['event', 'tool', 'timestamp', 'files', 'boundary_warning', 'ai_slop_comment',
         'status', 'error', 'suggestion', 'reason', 'synthesized', 'degraded'].includes(key))) {

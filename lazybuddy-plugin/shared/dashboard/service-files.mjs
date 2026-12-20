@@ -28,11 +28,11 @@ export async function privateDirectory(path) {
   if ((stat.mode & 0o077) || (process.getuid && stat.uid !== process.getuid())) throw new ServiceError('PRIVATE_DIRECTORY_REQUIRED');
   return path;
 }
-export async function safeRead(root, name, limit = 8 * 1024 * 1024) {
+export async function safeRead(root, name, limit = 8 * 1024 * 1024, tail = false) {
   if (typeof name !== 'string' || name.length > 1024 || name.includes('\\') || name.split('/').some(part => !part || part === '.' || part === '..')) throw new ServiceError('UNSAFE_REFERENCE', 409);
   const helper = fileURLToPath(new URL('./service-read.py', import.meta.url));
   return new Promise((resolveRead, reject) => {
-    execFile('python3', [helper, root, name, String(limit)], { encoding: 'buffer', maxBuffer: limit + 1024, timeout: 5000 }, (error, stdout) => {
+    execFile(process.env.LAZYSERIES_PROJECT_PYTHON || 'python3', [helper, root, name, String(limit), ...(tail ? ["tail"] : [])], { encoding: 'buffer', maxBuffer: limit + 1024, timeout: 5000 }, (error, stdout) => {
       if (error) reject(new ServiceError('UNSAFE_REFERENCE', 409)); else resolveRead(stdout);
     });
   });

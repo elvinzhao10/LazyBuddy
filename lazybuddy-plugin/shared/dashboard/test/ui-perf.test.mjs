@@ -200,3 +200,36 @@ test('budget D: a node title edit remeasures geometry without a full engine re-l
   assert.ok(appliedHeights.every(height => Number.isFinite(height)));
   view.element.remove();
 });
+
+test('Work mounts one presentation and preserves graph position across a mode change', async () => {
+  const { createWorkView } = await import('../ui/work-view.mjs');
+  const task = { id: 'task:field', title: 'Confirm coverage', execution: 'not_started',
+    verification: 'unverified', progress: { verified: 0, total: 1 }, depends_on: [], attempts: [] };
+  const snapshot = { project_id: 'project:perf', run_id: 'run:perf', revision: 1, plan_revision: 1,
+    tasks: [task], decisions: [], queue: [] };
+  const view = createWorkView({ snapshot, context: { mode: 'list' } });
+  assert.equal(view.element.querySelector('.graph-viewport'), null);
+  assert.equal(view.element.querySelectorAll('.task-list [data-task-id]').length, 1);
+  const graphButton = view.element.querySelector('[data-mode="graph"]');
+  graphButton.focus();
+  graphButton.click();
+  assert.equal(document.activeElement, view.element.querySelector('[data-mode="graph"]'));
+  assert.equal(view.element.querySelector('.task-list'), null);
+  const graph = view.element.querySelector('.graph-viewport');
+  graph.scrollTop = 80;
+  graph.scrollLeft = 120;
+  view.element.querySelector('[data-mode="list"]').click();
+  view.update({ ...snapshot, revision: 2 });
+  view.element.querySelector('[data-mode="graph"]').click();
+  const restored = view.element.querySelector('.graph-viewport');
+  assert.equal(restored.scrollTop, 80);
+  assert.equal(restored.scrollLeft, 120);
+  assert.match(view.element.textContent, /Revision 2/);
+  view.update(structuredClone({ ...snapshot, revision: 2 }));
+  assert.equal(view.element.querySelector('.graph-viewport'), restored, 'unchanged polls keep the graph mounted');
+  view.update({ ...snapshot, revision: 2 }, { connection: 'disconnected' });
+  assert.match(view.element.textContent, /Disconnected/);
+  view.update({ ...snapshot, revision: 2, tasks: [{ ...task, title: 'Review updated coverage' }] }, { connection: 'connected' });
+  assert.match(view.element.textContent, /Snapshot connected/);
+  assert.match(view.element.textContent, /Review updated coverage/);
+});

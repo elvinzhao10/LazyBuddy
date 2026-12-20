@@ -167,7 +167,7 @@ try:
     if (
         machine_status.returncode != 0
         or status.get("schema_version") != 2
-        or status.get("version") != "1.4.1"
+        or status.get("version") != "2.0.0"
         or status.get("package_readiness") != {"status": "ready", "scope": "package"}
         or status.get("host_readiness") != {"status": "pending"}
         or not isinstance(host_rows, list)
@@ -323,7 +323,7 @@ for host in ("CodeBuddy manifest", "WorkBuddy manifest"):
     if not directories:
         continue
     is_default = skill_modes.get(host) == "default"
-    expected_count = 14 if is_default or host == "WorkBuddy manifest" else None
+    expected_count = 15 if is_default or host == "WorkBuddy manifest" else None
     actual, problems = inspect_skill_tree(directories, expected_count)
     if is_default:
         label = "CodeBuddy default skills"

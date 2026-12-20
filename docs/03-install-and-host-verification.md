@@ -1,11 +1,40 @@
 # Package delivery
 
+## 2.0.0 installation and upgrade checklist
+
+[Host versions and observed compatibility](reference/host-status-2.0.0.md).
+
+1. Select the supported route for your installed CodeBuddy and WorkBuddy client. Use official host documentation for account configuration.
+2. Select the checksummed versioned archive or immutable published source revision. Keep the previous package and its receipt for recovery.
+3. Follow the durable lifecycle and native plugin or connector instructions below for the selected host. Keep existing user configuration and project records.
+4. Start a fresh native session. Confirm the expected plugin or MCP connector is available. Open a disposable plan in the host browser using the returned local dashboard URL and access key.
+5. Confirm project identity and one real workflow. Package readiness, live connector discovery, hosted execution and native browser rendering are separate observations.
+
+### Install the versioned archive
+
+The [v2.0.0 release page](https://github.com/elvinzhao10/LazyBuddy/releases/tag/v2.0.0) provides immutable assets once published. Download `lazybuddy-v2.0.0.tar.gz` and `SHA256SUMS` from that release. Verify the archive entry in `SHA256SUMS` before extracting or installing. The commands below use the local host installation path; keep the extracted directory or package prefix while referenced. Use a disposable workspace/profile for initial acceptance. The durable GitHub-pinned lifecycle is described separately below.
+
+Extract the verified marketplace archive into a retained directory. In a new, disposable CodeBuddy CLI profile, add the extracted release root and install the plugin:
+
+```sh
+codebuddy plugin marketplace add "/absolute/path/to/extracted-release"
+codebuddy plugin install lazybuddy@lazybuddy
+codebuddy plugin list
+```
+
+The 2.191.3 CLI accepted and listed the local 2.0.0 candidate as enabled in an isolated profile. WorkBuddy uses its native full-plugin route described below. A CLI installation does not establish WorkBuddy activation.
+
+After installation, inspect the exact plugin or connector in the selected host, open a local dashboard on a sample workspace, and reload it. Use the corresponding host uninstall/remove operation to leave the disposable profile clean, and retain the previous archive for rollback.
+
+
+
+
 This page explains the deployment boundary in code terms. A plugin package contains files a host may load; it does not contain the host's marketplace database, session state, or connector process table.
 
-## Current v1.4.1 route and host status
+## Native route and host status
 
 This documentation boundary covers `codebuddy-cli`, `codebuddy-ide`, and
-`workbuddy`; the current package version is v1.4.1. Marketplace is the default
+`workbuddy`; the current package version is v2.0.0. Marketplace is the default
 full-plugin route for CodeBuddy IDE and WorkBuddy. The Skills/manual-MCP route
 is recovery-only and mutually exclusive with a full-plugin route. v2 records
 native mode as `invoke-documented`, `observe-only`, `descriptor-only`, or
@@ -18,6 +47,8 @@ smallest sufficient existing workflow. Before a fresh host observation, this is
 only a selection record; it does not prove a workflow loaded or dispatched.
 
 ## Durable lifecycle
+
+After the official tag is published, select `https://github.com/elvinzhao10/LazyBuddy/tree/v2.0.0` as the verified source revision for onboarding or update. Preserve the previous version and its receipts. Use the matching native host route. The local archive procedure above does not create a durable source lifecycle receipt.
 
 Prerequisites are **Node.js LTS 24 (recommended) or 22 (supported alternative)** and **Git**. The lifecycle also accepts Node.js LTS 20 for compatibility. Bootstrap `onboard`
 only from `https://github.com/elvinzhao10/LazyBuddy.git`. After promotion use

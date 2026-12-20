@@ -1,5 +1,11 @@
 import { button, element, statusChip } from './components.mjs';
 
+export function displayProjectName(name, projectId) {
+  if (name !== projectId || !name.startsWith('project:')) return name;
+  const words = name.slice('project:'.length).replace(/[-_]+/g, ' ').trim();
+  return words.replace(/^./u, character => character.toLocaleUpperCase()) || name;
+}
+
 export const emptyState = (title, detail) => {
   const panel = element('section', 'panel notice stack');
   panel.append(statusChip({ state: 'unavailable', label: title }), element('p', 'meta', detail));

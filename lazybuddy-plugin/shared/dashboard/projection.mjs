@@ -48,8 +48,9 @@ function checkCursor(input, current, issues) {
     const source = input.sources.find(item => item.id === old.id);
     const next = current.sources.find(item => item.id === old.id);
     if (!source || next.generation !== old.generation || next.lines < old.lines) { issue('SOURCE_ROTATED'); continue; }
-    const prefix = source.text.split('\n').slice(0, old.lines).map(line => `${line}\n`).join('');
-    if (digest(prefix) !== old.sha256) issue('SOURCE_ROTATED');
+    const prefixHash = next.lines === old.lines ? next.sha256
+      : digest(source.text.split('\n').slice(0, old.lines).map(line => `${line}\n`).join(''));
+    if (prefixHash !== old.sha256) issue('SOURCE_ROTATED');
   }
 }
 function applyAttempt(index, observation, binding, compatiblePlanRevision) {

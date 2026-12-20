@@ -16,7 +16,17 @@ export async function binding(options) {
   if (options.assetRoot) await canonicalDirectory(options.assetRoot);
   const port = options.port ?? 0;
   if (!Number.isSafeInteger(port) || (options.port !== undefined && (port < 1 || port > 65535))) throw new ServiceError('INVALID_PORT');
-  const parent = await privateDirectory(join(options.projectRoot, '.lazybuddy/dashboard'));
+  const runtimeRoot = join(options.projectRoot, '.lazybuddy');
+  if (runId === null) {
+    try {
+      const runtime = await lstat(runtimeRoot);
+      if (!runtime.isDirectory()) throw new ServiceError('UNSAFE_DIRECTORY');
+    } catch (error) {
+      if (error.code === 'ENOENT') throw new ServiceError('PROJECT_NOT_INITIALIZED', 404);
+      throw error;
+    }
+  }
+  const parent = await privateDirectory(join(runtimeRoot, 'dashboard'));
   const directory = await privateDirectory(join(parent, hash(`${options.projectId}\n${runId === null ? '@project' : runId}`)));
   return { ...options, runId, port, directory };
 }
@@ -28,20 +38,38 @@ export async function lifecycle(action, rawOptions) {
   let interrupted = false; let child;
   const abort = () => { interrupted = true; if (child?.connected) child.send({ action: 'abort' }); };
   if (action === 'start') { process.once('SIGTERM', abort); process.once('SIGINT', abort); }
-  try { await mkdir(lock, { mode: 0o700 }); } catch (error) {
+  try {
+    const deadline = performance.now() + 5000;
+    for (;;) {
+      if (interrupted) throw new ServiceError('START_INTERRUPTED');
+      try {
+        await mkdir(lock, { mode: 0o700 });
+        break;
+      } catch (error) {
+        if (error.code !== 'EEXIST') throw error;
+        if (action !== 'start' || performance.now() >= deadline) throw new ServiceError('LIFECYCLE_BUSY', 409);
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+    }
+  } catch (error) {
     if (action === 'start') { process.removeListener('SIGTERM', abort); process.removeListener('SIGINT', abort); }
-    if (error.code === 'EEXIST') throw new ServiceError('LIFECYCLE_BUSY', 409); throw error;
+    throw error;
   }
   const lockStat = await lstat(lock);
   try {
-    const existing = await readReceipt(options);
+    let existing = await readReceipt(options);
+    if (existing?.absent) {
+      if (action === 'start' && options.port === 0) options.recoveryPort = existing.identity.port;
+      if (action !== 'status') await removeReceipt(options, existing.identity.instance);
+      existing = null;
+    }
     if (action === 'status') return existing ? publicIdentity(options, await challenge(existing)) : { status: 'stopped' };
     if (action === 'stop') {
       if (!existing) return { status: 'stopped', cleanup: 'already-absent' };
       await challenge(existing); await challenge(existing, 'stop');
       const deadline = Date.now() + 50000;
-      while (Date.now() < deadline && await started(existing.identity.pid) === existing.identity.started) await new Promise(resolve => setTimeout(resolve, 50));
-      if (await started(existing.identity.pid) === existing.identity.started) throw new ServiceError('OWNED_PROCESS_REMAINS', 409);
+      while (Date.now() < deadline && await started(existing.identity.pid, options.python) === existing.identity.started) await new Promise(resolve => setTimeout(resolve, 50));
+      if (await started(existing.identity.pid, options.python) === existing.identity.started) throw new ServiceError('OWNED_PROCESS_REMAINS', 409);
       await removeReceipt(options, existing.identity.instance);
       return { status: 'stopped', cleanup: 'verified-absent', pid: existing.identity.pid, port: existing.identity.port };
     }

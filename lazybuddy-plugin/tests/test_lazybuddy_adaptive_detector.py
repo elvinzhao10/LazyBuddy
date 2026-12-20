@@ -389,3 +389,112 @@ def test_real_world_scope_language_selects_the_lowest_sufficient_mode(
     expected_mode: str,
 ) -> None:
     assert classify_adaptive_decision(prompt_text)["mode"] == expected_mode
+
+
+@pytest.mark.parametrize("prompt", (
+    "Draft a summary of the release notes for the internal meeting.",
+    "Research ways to improve security awareness training.",
+    "Compare permission settings for two tools using the supplied notes.",
+    "Draft the release announcement, but do not publish.",
+))
+def test_bounded_noncode_deliverables_treat_risk_words_as_subjects(prompt: str) -> None:
+    decision = classify_adaptive_decision(prompt)
+
+    assert decision["mode"] == "direct"
+    assert decision["approval_classes"] == []
+
+
+@pytest.mark.parametrize(("prompt", "context", "expected_classes"), (
+    ("Publish the release announcement.", {}, ["account-marketplace-or-publish-mutation"]),
+    ("Draft the release announcement and publish it to the marketplace.", {},
+     ["account-marketplace-or-publish-mutation"]),
+    ("Change production permissions for the release tool.", {}, []),
+    ("Draft the release notes, change authorization for customer data access.", {}, []),
+    ("Research all security awareness training policies.", {}, []),
+    ("Summarize the supplied release notes.", {"risk_signals": ["security-sensitive"]}, []),
+))
+def test_topical_routing_preserves_material_scope_and_external_approval(
+    prompt: str, context: dict[str, list[str]], expected_classes: list[str],
+) -> None:
+    decision = classify_adaptive_decision(prompt, context)
+
+    assert decision["mode"] == "orchestrated"
+    assert decision["approval_classes"] == expected_classes
+
+
+@pytest.mark.parametrize("prompt", (
+    "Plan only: Prepare a release checklist. Do not implement.",
+    "Plan only. Sketch the reconciliation workflow. Do not implement.",
+))
+def test_leading_plan_only_instruction_excludes_implementation(prompt: str) -> None:
+    decision = classify_adaptive_decision(prompt)
+
+    assert decision["mode"] == "planned"
+    assert decision["stages"] == ["understand", "plan"]
+    assert "execution" not in decision["capabilities"]
+
+
+def test_quoted_plan_only_text_does_not_override_the_request() -> None:
+    decision = classify_adaptive_decision('"Plan only: estimate the cost." is an example to summarize.')
+
+    assert decision["mode"] == "direct"
+
+
+@pytest.mark.parametrize("prompt,extra,expected", [
+    ("Create two short internal summaries from supplied notes.", {}, "standard"),
+    ("Implement independent CSV and JSON exports.", {}, "standard"),
+    ("Use lazy-review-work to review two summaries.", {}, "independent"),
+    ("Use lazy-ultrawork to draft two summaries.", {}, "independent"),
+    ("Review authorization changes.", {}, "independent"),
+    ("Prepare release artifacts.", {}, "independent"),
+    ("Create two summaries.", {"current_risk": "high"}, "independent"),
+    ("Create two summaries.", {"risk_signals": ["material-user-impact"]}, "independent"),
+    ("Create two summaries.", {"scope_signals": ["destructive"]}, "independent"),
+    ("Draft two summaries and upload source to an external service.", {}, "independent"),
+])
+def test_parallel_dispatch_selects_review_from_risk(prompt, extra, expected):
+    # Given: two independent outputs, with optional explicit review or risk.
+    context = {"independent_workstreams": ["first", "second"], **extra}
+    # When: the existing classifier and mapper select the execution surfaces.
+    from lazybuddy_adaptive_mapping import map_adaptive_decision_to_surfaces
+    decision = classify_adaptive_decision(prompt, context)
+    surfaces = map_adaptive_decision_to_surfaces(decision)
+    from lazybuddy_adaptive_hosts import map_adaptive_decision_to_hosts
+    hosts = map_adaptive_decision_to_hosts(decision)
+    # Then: dispatch remains orchestrated while review follows the actual need.
+    for host in hosts.values():
+        assert ("lazy-reviewer" in (host["commands"] + host["skills"])) == (expected == "independent")
+    assert decision["mode"] == "orchestrated"
+    assert decision["verification_level"] == expected
+    assert ("review" in decision["stages"]) == (expected == "independent")
+    assert ("lazy-reviewer" in surfaces["workflow_surfaces"]) == (expected == "independent")
+    assert next(item["ownerClass"] for item in decision["ownership"] if item["stage"] == "verify") == (
+        "independent-reviewer" if expected == "independent" else "implementation-owner"
+    )
+
+
+def test_parallel_review_mapping_preserves_legacy_mode_only_callers():
+    # Given: the legacy mapper API accepts only a mode.
+    from lazybuddy_adaptive_mapping import map_adaptive_decision_to_surfaces
+    # When: no explicit verification selection was supplied.
+    surfaces = map_adaptive_decision_to_surfaces({"mode": "orchestrated"})
+    # Then: it retains the previous independent review default.
+    assert "lazy-reviewer" in surfaces["workflow_surfaces"]
+
+
+def test_parallel_snapshot_rejects_previous_automatic_review():
+    # Given: the prior output-count-only policy selected independent review.
+    prompt = "Create two internal summaries from supplied notes."
+    context = {"independent_workstreams": ["first", "second"]}
+    prior = classify_adaptive_decision(prompt, context)["snapshot"]
+    prior["stages"].append("review")
+    prior["responsibilities"].append("quality-review")
+    prior["verificationLevel"] = "independent"
+    prior["risk"] = "material"
+    # When: the same inputs resume under the current review policy.
+    decision = classify_adaptive_decision(prompt, {**context, "snapshot": prior})
+    # Then: stale review semantics cannot override current verification selection.
+    assert decision["verification_level"] == "standard"
+    assert decision["snapshot"]["risk"] == "standard"
+    assert decision["snapshot"]["decisionId"] != prior["decisionId"]
+    assert "review" not in decision["stages"]

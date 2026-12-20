@@ -12,7 +12,7 @@ const MODES = Object.freeze(['rendered', 'source']);
  * T15 editors embed it as their rendered pane.
  */
 export function createDocumentView({ markdown, title = 'Document', mode = 'rendered',
-  mermaidRenderer = null, onModeChange = null, chrome = true, headingOffset = 0 } = {}) {
+  mermaidRenderer = null, onModeChange = null, chrome = true, headingOffset = 0, contextTitle = '' } = {}) {
   if (!MODES.includes(mode)) throw new TypeError('Document mode must be rendered or source');
   let source = String(markdown ?? '');
   let currentMode = mode;
@@ -81,9 +81,17 @@ export function createDocumentView({ markdown, title = 'Document', mode = 'rende
       pre.append(code); body.append(pre);
       return;
     }
-    const rendered = renderMarkdown(source, { mermaidRenderer, headingOffset });
+    const rendered = renderMarkdown(source, { mermaidRenderer, headingOffset, contextTitle });
     const layout = element('div', 'document-reading-layout');
-    layout.append(outlineNode(rendered.outline), rendered.element);
+    const lead = rendered.element.children[0];
+    const first = rendered.outline[0];
+    const titleRepeated = contextTitle && first?.level === 1 && first.text === contextTitle && lead?.id === first.id;
+    if (titleRepeated) {
+      lead.classList.add('document-context-anchor');
+      lead.setAttribute('aria-hidden', 'true');
+    }
+    const outline = titleRepeated ? rendered.outline.slice(1) : rendered.outline;
+    layout.append(outlineNode(outline), rendered.element);
     body.append(layout);
   }
 
@@ -96,7 +104,8 @@ export function createDocumentView({ markdown, title = 'Document', mode = 'rende
     return currentMode;
   }
 
-  function setMarkdown(nextMarkdown) {
+  function setMarkdown(nextMarkdown, nextContextTitle = contextTitle) {
+    contextTitle = nextContextTitle;
     source = String(nextMarkdown ?? '');
     render();
     return source;

@@ -94,7 +94,7 @@ def responsibility_ownership(policy: PolicySelection) -> list[dict]:
                 "long-horizon",
             }:
                 owner_class = "adaptive-orchestrator"
-            elif stage in {"verify", "review"} and policy.mode == "orchestrated":
+            elif stage in {"verify", "review"} and policy.verification_level == "independent":
                 owner_class = "independent-reviewer"
             else:
                 owner_class = "implementation-owner"
@@ -134,13 +134,16 @@ def authority_boundary(
     }
 
 
-def risk_level(text: str, context: dict, mode: str) -> str:
-    current = context.get("current_risk")
-    if current in {"low", "standard", "material", "high"}:
+def risk_level(text: str, context: dict, policy: PolicySelection) -> str:
+    mode = policy.mode
+    current = context.get("current_risk", context.get("currentRisk"))
+    if current in ("low", "standard", "material", "high"):
         return current
     if context.get("named_workflow_class") == "plan-only":
         return "low"
     security, release, multiple = _risk_signals(text, context)
+    if mode == "orchestrated" and policy.verification_level == "standard":
+        return "standard"
     if security:
         return "high"
     if release or multiple or mode in {"orchestrated", "long-horizon"}:

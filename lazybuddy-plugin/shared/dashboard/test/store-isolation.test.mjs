@@ -22,14 +22,15 @@ const PROJECTOR = join(DASHBOARD, 'projector.mjs');
 const PROJECT_ID = 'project:store-isolation';
 const ACTOR = 'local:store-isolation-test';
 
-// The sibling plugins share one worktrees checkout layout
-// (<worktrees>/<Name>/1.4.0-completion/<name>-plugin); when present the real
-// foreign CLIs are exercised against the same root. In a standalone clone the
-// cross-runtime half skips and the hand-authored foreign-identity half below
-// still proves the refusal.
+// Exercise real sibling CLIs when they sit beside this checkout or share its worktree layout.
+const SIBLINGS = resolve(PLUGIN_ROOT, '../..');
 const WORKTREES = resolve(PLUGIN_ROOT, '../../..');
-const TRAE_CLI = join(WORKTREES, 'LazyTrae/1.4.0-completion/lazytrae-plugin/packages/cli/src/index.js');
-const QODER_CLI = join(WORKTREES, 'LazyQoder/1.4.0-completion/lazyqoder-plugin/shared/dashboard-host/project.mjs');
+function siblingCli(product, entry) {
+  const adjacent = join(SIBLINGS, product, entry);
+  return existsSync(adjacent) ? adjacent : join(WORKTREES, product, '1.4.0-completion', entry);
+}
+const TRAE_CLI = siblingCli('LazyTrae', 'lazytrae-plugin/packages/cli/src/index.js');
+const QODER_CLI = siblingCli('LazyQoder', 'lazyqoder-plugin/shared/dashboard-host/project.mjs');
 const traeAvailable = existsSync(TRAE_CLI);
 const qoderAvailable = existsSync(QODER_CLI);
 

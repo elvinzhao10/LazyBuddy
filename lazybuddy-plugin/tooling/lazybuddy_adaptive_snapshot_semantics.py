@@ -74,6 +74,11 @@ def snapshot_reasons(semantics: SnapshotSemantics) -> list[str]:
             "Release preparation is materially risky.",
             "Independent artifact evidence is required.",
         ]
+    if policy.mode == "orchestrated" and policy.verification_level == "standard":
+        return [
+            "Independent outputs require coordinated dispatch.",
+            "Standard verification checks the outputs and their integration.",
+        ]
     return {
         "assisted": [
             "The defect crosses several unfamiliar components.",
@@ -125,6 +130,8 @@ def next_action(semantics: SnapshotSemantics) -> str:
             "Use the allowed substitution classes and add the compensating "
             "verification."
         )
+    if policy.mode == "orchestrated" and policy.verification_level == "standard":
+        return "Assign independent outputs and verify their acceptance checks and integration."
     decisions = semantics.context.get("decisions_to_resolve")
     decision_count = len(decisions) if isinstance(decisions, list) else 0
     decision_label = NUMBER_WORDS.get(decision_count, str(decision_count))

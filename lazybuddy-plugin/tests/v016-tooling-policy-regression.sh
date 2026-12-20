@@ -20,7 +20,7 @@ printf '%s' "$output" | python3 -c 'import json, sys; d=json.load(sys.stdin); as
 [[ "$output" != *sentinel* ]] || fail 'provider output leaked a raw secret'
 pass 'provider discovery is env-name-only and redacted'
 
-CONFIG="$HOME_ROOT/.config/lazyseries/config.yaml"
+CONFIG="$HOME_ROOT/.config/lazyseries/provider-policy.lazybuddy.v1.json"
 file_mode() {
     stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1"
 }

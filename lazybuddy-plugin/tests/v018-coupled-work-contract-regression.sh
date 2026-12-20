@@ -26,12 +26,15 @@ reject_bypass_instruction() {
     fi
 }
 
-SKILL="$PLUGIN/skills/lazy-start-work/SKILL.md"
+ROUTER="$PLUGIN/skills/lazy-start-work/SKILL.md"
+SKILL="$PLUGIN/skills/lazy-start-work/references/orchestrated.md"
 COMMAND="$PLUGIN/commands/lazy-start-work.md"
 ORCHESTRATOR="$PLUGIN/agents/lazybuddy-orchestrator.md"
 VERIFIER="$PLUGIN/agents/lazybuddy-verifier.md"
 
-for file in "$SKILL" "$COMMAND" "$ORCHESTRATOR"; do
+require_pattern "$COMMAND" 'skills/lazy-start-work/SKILL\.md'
+require_pattern "$ROUTER" 'references/orchestrated\.md'
+for file in "$SKILL" "$ORCHESTRATOR"; do
     require_pattern "$file" 'shared mutable interface'
     require_pattern "$file" 'atomic[[:space:]]+fixture'
     require_pattern "$file" 'invalid intermediate state'

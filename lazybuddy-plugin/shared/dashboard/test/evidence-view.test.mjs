@@ -37,7 +37,34 @@ const {
   artifactsForFeature, artifactsForGate, artifactsForPlan, artifactsForTask, DEFAULT_PAGE_SIZE,
 } = await import('../../project/artifacts/query.mjs');
 const { evidenceFixture, evidencePage, normalizeNavigation, scopeKeyOf } = await import('../ui/evidence-model.mjs');
-const { createEvidenceView } = await import('../ui/evidence-view.mjs');
+const { createEvidenceView, delimitedPreviewRows } = await import('../ui/evidence-view.mjs');
+const { createLiveProjectViews } = await import('../ui/project-live-views.mjs');
+const { createLiveProjectAdapter } = await import('../ui/live-project-adapter.mjs');
+const { createDashboardConnection } = await import('../ui/connection.mjs');
+
+const delimited = (path, content, truncated = false) =>
+  delimitedPreviewRows({ kind: 'text', source_path: path, text: { content, truncated } });
+
+test('delimited preview preserves CSV quoting, embedded lines, BOM, and literal values', () => {
+  const parsed = delimited('research/Measurements.CSV', '\uFEFFSite,Finding\r\n"A, B","has ""quotes""\nand a new line"\r\nC,=400+400\r\n');
+  assert.deepEqual(parsed, {
+    columns: [{ label: 'Site' }, { label: 'Finding' }],
+    rows: [['A, B', 'has "quotes"\nand a new line'], ['C', '=400+400']],
+    count: 2,
+  });
+  assert.deepEqual(delimited('research/export.tsv', 'Site\tFinding\nC\t').rows, [['C', '']]);
+});
+
+test('delimited preview reports the full row count and falls back for malformed or truncated data', () => {
+  const rows = delimited('research/data.csv', 'name,value\n' + 'unit,1\n'.repeat(35));
+  assert.equal(rows.count, 35);
+  assert.equal(rows.rows.length, 30);
+  for (const raw of ['a,b\n"unclosed,yes', 'a,b\n1,2,3', 'a,b\n"a"x,b']) {
+    assert.equal(delimited('research/data.csv', raw), null);
+  }
+  assert.equal(delimited('research/data.csv', 'a,b\n1,2', true), null);
+  assert.equal(delimited('research/data.csv', Array(17).fill('name').join(',')), null);
+});
 
 const projectCLI = fileURLToPath(new URL('../../project/cli.mjs', import.meta.url));
 const PROJECT_ID = 'project:t19';
@@ -325,6 +352,68 @@ test('model: cross-links are two-way and stay pinned to the T12 query surface', 
         `${key} lists ${entry.id} back — the cross-link closes both ways`);
     }
   }
+});
+
+test('registered evidence opens by exact ID without reading the index and refuses mismatched or changed previews', async () => {
+  const record = fixture.snapshot.artifacts.find(entry => entry.id === 'artifact:alpha-report');
+  const { index } = await buildFixture();
+  const entry = index.entries.find(entry => entry.registered?.id === record.id);
+  const preview = await renderArtifactPreview(fixture.root, { ...entry, id: record.id });
+  let reply = preview;
+  const calls = [];
+  const connection = createDashboardConnection({
+    storage: { getItem: () => JSON.stringify({ token: 'a'.repeat(64), expires_at: Date.now() + 60000 }) },
+    fetchImpl: async (url, request) => {
+      calls.push({ url, body: JSON.parse(request.body) });
+      return { ok: true, json: async () => reply };
+    },
+  });
+  assert.equal(connection.restore(), true);
+  const adapter = createLiveProjectAdapter({ connection });
+  const live = createLiveProjectViews({ project: fixture.snapshot, adapter });
+  assert.equal(live.evidenceLocation(record.path), null);
+  const item = live.views.evidence.locationForArtifact(record.id);
+  assert.equal(item.artifactId, record.id);
+  assert.deepEqual(calls, []);
+  await item.enter();
+  assert.deepEqual(calls, [{ url: '/api/project/evidence/preview', body: { artifact_id: record.id, registered: true } }]);
+  assert.equal(item.content.querySelector('.evidence-collection'), null);
+  assert.match(item.content.querySelector('.evidence-preview').textContent, /T19 verification report/);
+  assert.equal(item.content.querySelector('script'), null);
+  reply = { ...preview, artifact_id: entry.id };
+  await item.enter();
+  assert.match(item.content.textContent, /does not match/);
+  assert.doesNotMatch(item.content.textContent, /T19 verification report/);
+  reply = { ...preview, available: false, reason: 'artifact_redacted' };
+  await item.enter();
+  assert.match(item.content.textContent, /Changed since capture/);
+  assert.doesNotMatch(item.content.textContent, /T19 verification report/);
+  await adapter.previewArtifact(entry.id);
+  assert.deepEqual(calls.at(-1).body, { artifact_id: entry.id });
+});
+
+test('choosing the same evidence row checks its current preview again', async () => {
+  const { composed } = await buildFixture();
+  const id = 'artifact:.lazybuddy/runs/run-alpha/evidence/report.md';
+  let attempts = 0;
+  const view = createEvidenceView({
+    fixture: composed,
+    loadPage: (source, nav, page) => evidencePage(source, nav, page),
+    loadPreview: async () => ++attempts === 1
+      ? { kind: 'text', available: true, text: { content: 'Captured evidence', total_bytes: 17, truncated: false } }
+      : { kind: 'text', available: false, reason: 'artifact_redacted' },
+  });
+  await view.ready;
+  await view.select(id);
+  const current = () => view.element.querySelector('[data-testid="evidence-preview"]');
+  assert.match(current().textContent, /Captured evidence/);
+
+  await view.select(id);
+  assert.equal(attempts, 2);
+  assert.equal(current().dataset.previewAvailable, 'false');
+  assert.equal(current().querySelector('.evidence-preview-unavailable').dataset.reason, 'artifact_redacted');
+  assert.match(view.element.querySelector('.evidence-pane-status').textContent, /Changed since capture/);
+  assert.doesNotMatch(current().textContent, /Captured evidence/);
 });
 
 test('evidence browser paginates honestly, shows distinct states, safe previews and inert research', async t => {

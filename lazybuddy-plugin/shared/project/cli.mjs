@@ -30,14 +30,15 @@ async function inputJSON() {
 }
 
 function invoke(action, options, request) {
-  const { projectRoot, projectId, actor } = options;
-  if (![projectRoot, projectId, actor].every(value => typeof value === 'string' && value.length > 0)) {
+  const { projectRoot, projectId = "", actor } = options;
+  if (![projectRoot, actor].every(value => typeof value === 'string' && value.length > 0) ||
+      typeof projectId !== 'string' || (!projectId && action !== 'discover')) {
     throw new ProjectBridgeError('INVALID_OPTIONS');
   }
   const input = request === undefined ? '' : Buffer.isBuffer(request) ? request : JSON.stringify(request);
   if (Buffer.byteLength(input) > LIMIT) throw new ProjectBridgeError('INPUT_TOO_LARGE');
   return new Promise((resolve, reject) => {
-    const child = spawn('python3', [bridge, action, '--project-root', projectRoot, '--project-id', projectId,
+    const child = spawn(process.env.LAZYSERIES_PROJECT_PYTHON || 'python3', [bridge, action, '--project-root', projectRoot, '--project-id', projectId,
       '--actor', actor, '--node', process.execPath], { stdio: ['pipe', 'pipe', 'pipe'], timeout: 20000 });
     const output = []; const errors = []; let size = 0; let errorSize = 0; let overflow = false;
     child.stdout.on('data', chunk => {
@@ -63,6 +64,7 @@ function invoke(action, options, request) {
 
 export const initProject = options => invoke('init', options);
 export const readProject = options => invoke('read', options);
+export const discoverProject = options => invoke('discover', options);
 export const readProjectSource = (options, sourceId) => invoke('source', options, { source_id: sourceId });
 export const executeProjectCommand = (options, command) => invoke('command', options, command);
 // Canonical observation persistence (T23): the same validated inputs the served

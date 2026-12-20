@@ -434,7 +434,11 @@ const themeGlyphs = {
   system: [['path', { d: 'M2 13h20' }], ['rect', { x: 5, y: 3, width: 14, height: 10, rx: 2 }], ['path', { d: 'M8 21h8 M12 17v4' }]],
 };
 
-export function createThemeToggle({ storage = globalThis.localStorage, media = null, onAnnounce } = {}) {
+function optionalStorage(name) {
+  try { return globalThis[name]; } catch { return null; }
+}
+
+export function createThemeToggle({ storage = optionalStorage('localStorage'), media = null, onAnnounce } = {}) {
   const systemQuery = media ?? (() => { try { return globalThis.matchMedia?.('(prefers-color-scheme: dark)') ?? null; } catch { return null; } })();
   let mode = 'dark'; // the T20-RF dark-first default when nothing valid is stored
   try {
@@ -532,7 +536,7 @@ export function installTooltips({ root = globalThis.document } = {}) {
   return { describe };
 }
 
-export function installNativeExperience({ root = globalThis.document, storage = globalThis.localStorage, mount = null } = {}) {
+export function installNativeExperience({ root = globalThis.document } = {}) {
   if (!root?.documentElement || root.documentElement.dataset.nativeExperience === 'true') return null;
   root.documentElement.dataset.nativeExperience = 'true';
   const report = message => announce(message, { root });
@@ -1081,8 +1085,12 @@ const destinationGlyphs = {
 // collapse control swaps between the chevrons instead of text arrows; the
 // V2-T1 top-bar dock trigger uses the panel glyph.
 const actionGlyphs = {
+  search: [['circle', { cx: 11, cy: 11, r: 6 }], ['path', { d: 'm16 16 4 4' }]],
   'collapse-left': [['path', { d: 'm15 18-6-6 6-6' }]],
   'collapse-right': [['path', { d: 'm9 18 6-6-6-6' }]],
+  menu: [['path', { d: 'M4 6h16M4 12h16M4 18h16' }]],
+  close: [['path', { d: 'm6 6 12 12M6 18 18 6' }]],
+  rail: [['rect', { x: 3, y: 4, width: 18, height: 16, rx: 2 }], ['path', { d: 'M9 4v16' }]],
   dock: [['rect', { x: 3, y: 4, width: 18, height: 16, rx: 2 }], ['path', { d: 'M15 4v16' }]],
 };
 
@@ -1380,7 +1388,7 @@ export function createTabs({ tabs = [], current = null, onChange = null } = {}) 
 //                             A persisted-open dock restores WITHOUT focus
 //                             at creation; the explicit `open: true` option
 //                             keeps its focused first-open behavior.
-export function createDockPanel({ title, content, footer = null, open: initiallyOpen = false, onClose, onOpen = null, persistKey = null, storage = globalThis.sessionStorage, description, trapFocus = true, closeLabel = 'Collapse dock', fallbackFocus = null } = {}) {
+export function createDockPanel({ title, content, footer = null, open: initiallyOpen = false, onClose, onOpen = null, persistKey = null, storage = optionalStorage('sessionStorage'), description, trapFocus = true, closeLabel = 'Collapse dock', fallbackFocus = null } = {}) {
   const dock = element('aside', 'lb-dock');
   dock.dataset.testid = 'dock-panel';
   dock.hidden = true;

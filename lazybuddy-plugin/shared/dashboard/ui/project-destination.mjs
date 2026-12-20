@@ -1,5 +1,4 @@
 import { element } from './components.mjs';
-import { createProjectEditor } from './editor-views.mjs';
 import { createArchitectureView } from './architecture-view.mjs';
 import { createLazyDetail } from './project-view-primitives.mjs';
 export function createProjectView(project, { adapter }) {
@@ -9,11 +8,8 @@ export function createProjectView(project, { adapter }) {
   // leads with its own scope note instead of a duplicate heading.
   head.append(element('p', 'meta',
     'Features, requirements, principles, decisions, plans and registered originals share the native revision-checked command route.'));
-  const editor = createProjectEditor({ snapshot: project,
-    sendCommand: command => adapter.command(command),
-    captureSource: sourceId => adapter.source(sourceId),
-    assessTransition: (snapshot, planId, toLifecycle, payload) => adapter.assessTransition(snapshot, planId, toLifecycle, payload),
-  });
+  let editor = null;
+  let activation = null;
   const architecture = createLazyDetail({ label: 'Architecture', load: () => adapter.detail('architecture'),
     compose: fixture => createArchitectureView({ fixture,
       lens: fixture.journeys?.length ? 'product' : 'engineering',
@@ -29,15 +25,55 @@ export function createProjectView(project, { adapter }) {
     const card = element('article', 'panel stack'); card.append(element('span', 'meta', label), value); summary.append(card);
   }
   const sourceDetails = element('details', 'panel stack project-source-details');
-  sourceDetails.append(element('summary', '', 'Registered sources and structured editor'), editor.element);
+  sourceDetails.append(element('summary', '', 'Registered sources and structured editor'));
+  const loadStatus = element('p', 'meta');
+  loadStatus.setAttribute('role', 'status');
+  loadStatus.hidden = true;
+  sourceDetails.append(loadStatus);
   root.append(head, summary, architecture.element, sourceDetails);
-  return { element: root, ready: editor.ready, update(next) {
-    project = next; editor.update(next); architecture.update(next);
+  function activate() {
+    if (activation) return activation;
+    loadStatus.textContent = 'Loading editor…';
+    loadStatus.hidden = false;
+    activation = import('./editor-views.mjs').then(async ({ createProjectEditor }) => {
+      editor = createProjectEditor({ snapshot: project,
+        sendCommand: command => adapter.command(command),
+        captureSource: sourceId => adapter.source(sourceId),
+        assessTransition: (snapshot, planId, toLifecycle, payload) => adapter.assessTransition(snapshot, planId, toLifecycle, payload),
+      });
+      sourceDetails.append(editor.element);
+      await editor.ready;
+      loadStatus.hidden = true;
+    }).catch(() => {
+      editor?.element.remove();
+      editor = null;
+      activation = null;
+      sourceDetails.open = true;
+      loadStatus.textContent = 'The editor could not load. Return to Plans or reload the dashboard and try again.';
+    });
+    return activation;
+  }
+  return { element: root, activate, get ready() { return activation ?? Promise.resolve(); }, update(next) {
+    project = next; editor?.update(next); architecture.update(next);
     for (const [key, value] of summaryValues) value.textContent = String(next.summary[key]);
-  }, getState: () => editor.getState(),
-  openEditor() { sourceDetails.open = true; sourceDetails.scrollIntoView?.({ block: 'start' }); sourceDetails.querySelector('summary')?.focus(); },
+  }, getState: () => editor?.getState() ?? null,
+  async openEditor(plan, task) {
+    await activate();
+    if (!editor) return false;
+    sourceDetails.open = true;
+    sourceDetails.scrollIntoView?.({ block: 'start' });
+    sourceDetails.querySelector('summary')?.focus();
+    if (plan) {
+      if (task?.kind === 'insert_plan_widget') return editor.prefillPlanWidget(plan, task);
+      if (task?.kind === 'set_plan_widget') return editor.prefillPlanWidget(plan, task);
+      if (task) return editor.prefillPlanTask(plan, task);
+      editor.setMode('structured');
+      await editor.selectSource(plan.source.source_id);
+      await editor.selectPlan(plan.id);
+    }
+  },
   // T20 navigation guard: the shell asks this surface before it replaces the
   // Project destination while the structured editor holds unsaved drafts.
-  needsLeaveGuard: () => editor.needsLeaveGuard(),
-  confirmLeave: options => editor.confirmLeave(options) };
+  needsLeaveGuard: () => editor?.needsLeaveGuard() ?? false,
+  confirmLeave: options => editor?.confirmLeave(options) ?? Promise.resolve(true) };
 }

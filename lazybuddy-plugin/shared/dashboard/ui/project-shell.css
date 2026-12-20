@@ -1,5 +1,6 @@
 @import './overview.css';
 @import './health.css';
+@import './plans.css';
 
 /* T20a project shell — the static retractable sidebar + one cohesive
    content surface. No tab strip: the sidebar is a fixed column that never
@@ -26,22 +27,52 @@ label[hidden]:has(> #theme) { display: none; }
    page flow. V2-T4: the root is the positioning context for the narrow-only
    dock scrim (::after below). */
 .project-shell[data-initialized='true'] { position: relative; display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 0; min-block-size: 0; margin-block: 0; }
-.project-shell[data-initialized='true'] > .lb-topbar { margin: 0; }
-.project-shell[data-initialized='true'] .lb-shell { block-size: 100%; min-block-size: 0; align-items: stretch; background: var(--bg); }
+.project-shell[data-initialized='true'] {
+  --workspace-frame: var(--workspace-chrome);
+  --workspace-gutter: clamp(var(--space-2), 3.5vw, var(--space-6));
+  --lb-rail: 12.5rem;
+  background: var(--workspace-frame);
+}
+.project-shell[data-initialized='true'] > .lb-topbar { margin: 0; border-block-end: var(--line) solid var(--hairline); }
+.project-shell[data-initialized='true'] .lb-shell { block-size: 100%; min-block-size: 0; align-items: stretch; }
 body:has(.project-shell[data-initialized='true']) { block-size: 100dvh; overflow: hidden; }
 body:has(.project-shell[data-initialized='true']) > main { display: flex; flex-direction: column; block-size: 100%; min-block-size: 0; max-inline-size: none; padding: 0; }
 body:has(.project-shell[data-initialized='true']) > main > #shell-root { flex: 1 1 auto; min-block-size: 0; display: grid; }
 body:has(.project-shell[data-initialized='true']) > main > footer { flex: 0 0 auto; margin: 0; padding: var(--s2) var(--s4); border-block-start: var(--line) solid var(--border); }
+.lb-topbar { display: flex; align-items: center; justify-content: space-between; gap: var(--space-1); min-block-size: var(--space-6); min-inline-size: 0; padding-inline: var(--space-2); background: var(--workspace-frame, var(--surface)); }
+.lb-topbar-lead { display: flex; flex-flow: row nowrap; flex: 1 1 auto; min-inline-size: 0; gap: var(--space-1); }
+.shell-workspace-identity { display: flex; align-items: baseline; gap: var(--space-1); min-inline-size: 0; }
+.lb-topbar-badge { flex-shrink: 0; color: var(--subtle); font-size: var(--caption); }
+.project-shell .lb-topbar .shell-connection-status {
+  min-inline-size: 0; margin: 0; padding-inline-start: var(--space-1);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: var(--type-xs-size); font-weight: var(--regular); color: var(--subtle);
+}
+.shell-connection-status::before {
+  display: inline-block; content: ''; inline-size: var(--s1); block-size: var(--s1);
+  margin-inline-end: var(--s2); border-radius: var(--radius-full); background: var(--state-ink, currentColor);
+  vertical-align: .15em;
+}
+.lb-topbar-title { display: block; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--body); font-weight: var(--strong); }
+.lb-topbar-actions { flex: 0 0 auto; flex-wrap: nowrap; gap: var(--s1); }
+.project-shell :is(.lb-topbar-details,.lb-theme-toggle,.lb-topbar-collapse) { background: transparent; border-color: transparent; color: var(--subtle); }
+.project-shell :is(.lb-topbar-details,.lb-theme-toggle,.lb-topbar-collapse):hover { background: var(--hover); color: var(--text); }
+.shell-finder-trigger { display: inline-flex; align-items: center; gap: var(--space-1); min-inline-size: var(--density-control); background: transparent; color: var(--subtle); border-color: transparent; }
+.shell-finder-trigger:hover:enabled { background: var(--hover); color: var(--text); }
+.shell-finder-trigger svg { inline-size: var(--icon); block-size: var(--icon); fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; }
+.shell-finder-trigger .shell-finder-key { padding: 0 var(--space-half); border-radius: var(--radius-xs); background: var(--inset); }
+.shell-finder-key { color: var(--subtle); font-family: inherit; font-size: var(--caption); white-space: nowrap; }
+.shell-finder { margin: auto; padding: var(--s3); inline-size: min(34rem,calc(100% - var(--s4))); block-size: fit-content; max-block-size: min(70dvh,32rem); border-radius: var(--radius-lg); }
+.shell-finder[open] { display: flex; flex-direction: column; gap: var(--s2); }
+.project-shell .shell-finder > header { margin: 0; }
+.shell-finder h2 { margin: 0; font-size: var(--title); }
+.shell-finder-input { inline-size: 100%; min-inline-size: 0; }
+.shell-finder-results { display: grid; margin: 0; padding: var(--s1); list-style: none; overflow: auto; }
+.shell-finder-results li + li { border-block-start: var(--line) solid var(--hairline); }
+.shell-finder-results button { inline-size: 100%; display: flex; justify-content: space-between; gap: var(--s2); text-align: start; background: transparent; border-color: transparent; }
+.shell-finder-results button:hover { background: var(--hover); }
+.shell-finder-status { margin: 0; padding: var(--s2); }
 
-/* V2-T1 compact icon top bar: ONE <=48px row spanning the frame — product
-   badge + current destination/item title (single line, truncates) on the
-   left; theme icon-toggle, dock trigger and the rail collapse control on
-   the right. Frosted veil like the sticky page head. */
-.lb-topbar { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); block-size: calc(var(--space-1) * 6); min-inline-size: 0; padding-inline: var(--s3); border-block-end: var(--line) solid var(--border); background: var(--veil); -webkit-backdrop-filter: blur(var(--veil-blur)); backdrop-filter: blur(var(--veil-blur)); }
-.lb-topbar-lead { flex: 1 1 auto; min-inline-size: 0; gap: var(--s2); }
-.lb-topbar-badge { flex-shrink: 0; padding: var(--s1) var(--s2); border-radius: var(--radius-control); background: var(--product-accent-soft); color: var(--product-accent); font-size: var(--caption); font-weight: var(--strong); }
-.lb-topbar-title { flex: 1 1 auto; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--body); font-weight: var(--strong); }
-.lb-topbar-actions { flex: 0 0 auto; gap: var(--s1); }
 .lb-topbar-icon { min-inline-size: var(--density-control); padding: 0; justify-content: center; }
 .lb-topbar-icon svg { inline-size: var(--icon); block-size: var(--icon); fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .lb-topbar-details { display: inline-flex; align-items: center; gap: var(--s2); }
@@ -52,57 +83,97 @@ body:has(.project-shell[data-initialized='true']) > main > footer { flex: 0 0 au
    an overlay. Destinations scroll inside it; the identity footer pins. The
    rail sits on the card surface over the tinted app canvas (T20-RF). The
    collapse control lives in the top bar (V2-T1), not the rail. */
-.project-shell .lb-sidebar { position: static; block-size: 100%; display: flex; flex-direction: column; gap: var(--s2); overflow: hidden; border: none; border-inline-end: var(--line) solid var(--border); border-radius: 0; box-shadow: var(--elevation-2); }
-.shell-sidebar-head { min-block-size: var(--control); flex-shrink: 0; margin: 0; }
-.project-shell .lb-sidebar[data-collapsed='true'] .shell-sidebar-label { display: none; }
-.project-shell .lb-sidebar[data-collapsed='true'] .shell-sidebar-head { justify-content: center; }
+.project-shell .lb-sidebar { position: static; block-size: 100%; display: flex; flex-direction: column; gap: var(--s2); overflow: hidden; padding: var(--space-3) var(--space-1); border: none; border-radius: 0; background: var(--workspace-frame); box-shadow: none; }
+.project-shell .lb-sidebar[data-collapsed='true'] { padding-inline: var(--space-half); }
 .project-shell :is(.lb-sidebar-destinations,.lb-shell-main,.lb-dock-body) { scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
-.project-shell .lb-sidebar .lb-sidebar-destinations { flex: 1 1 auto; min-block-size: 0; overflow-y: auto; overscroll-behavior: contain; margin-block-start: var(--s2); align-content: start; }
+.project-shell .lb-sidebar .lb-sidebar-destinations { flex: 1 1 auto; min-block-size: 0; overflow-y: auto; overscroll-behavior: contain; align-content: start; }
 .project-shell .lb-sidebar .lb-sidebar-footer { flex: 0 0 auto; display: grid; gap: var(--s2); border-block-start: var(--line) solid var(--border); padding-block-start: var(--s2); }
 .project-shell .lb-sidebar .lb-sidebar-identity { display: grid; gap: var(--s1); justify-items: start; }
 .project-shell .shell-footer-note { margin: 0; }
 .project-shell .lb-sidebar[data-collapsed='true'] .shell-footer-note,
 .project-shell .lb-sidebar[data-collapsed='true'] .lb-sidebar-identity { display: none; }
 
-/* Grouped destinations: V2-T2 divider section headers — the small uppercase
-   label rides a thin hairline rule filling the trailing space (no boxed
-   header); icon+label rows keep every glyph visible, and the collapsed rail
-   drops the label for icon-only rows with native tooltips. The active row is
-   the accent-tinted pill with its left bar, and a projection-fed count badge
-   rides the trailing edge (T20-RF). */
-.project-shell .lb-sidebar-group + .lb-sidebar-group { margin-block-start: var(--s3); }
-.project-shell .lb-sidebar-group-label { display: flex; align-items: center; gap: var(--s2); padding-inline: var(--s2) 0; font-size: var(--caption); font-weight: var(--strong); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); white-space: nowrap; }
-.project-shell .lb-sidebar-group-label::after { content: ''; flex: 1 1 auto; min-inline-size: var(--s2); border-block-start: var(--line) solid var(--hairline); }
-.project-shell .lb-sidebar-group-items { display: grid; gap: var(--s1); margin: 0; padding: 0; list-style: none; }
-.project-shell .lb-sidebar-destination { border-radius: var(--radius-pill); }
-.project-shell .lb-sidebar-destination[aria-current='page'] { background: var(--product-accent-soft); color: var(--product-accent); }
-.project-shell .lb-sidebar-destination[aria-current='page'] .lb-sidebar-badge { background: var(--product-accent); color: var(--product-accent-contrast); }
+/* The short workspace list stays open. Specialist routes share one disclosure. */
+.project-shell .lb-sidebar-group + .lb-sidebar-group {
+  margin-block-start: var(--space-2); padding-block-start: var(--space-1);
+  border-block-start: var(--line) solid var(--hairline);
+}
+.project-shell .lb-sidebar-group-label {
+  display: block; margin-block-end: var(--space-1); padding-inline: var(--space-1);
+  font-size: var(--type-sm-size); font-weight: var(--strong); letter-spacing: normal;
+  text-transform: none; color: var(--subtle); white-space: nowrap;
+}
+.project-shell .lb-sidebar-group:first-child > .lb-sidebar-group-label {
+  color: var(--text); font-family: var(--workspace-display); font-size: var(--type-lg-size);
+}
+.shell-more-trigger {
+  display: flex; align-items: center; justify-content: space-between;
+  min-block-size: var(--control); color: var(--subtle); cursor: pointer; list-style: none;
+  border-radius: var(--radius-control); padding-inline-end: var(--space-1);
+}
+.shell-more-trigger::-webkit-details-marker { display: none; }
+.shell-more-trigger:hover { background: var(--hover); }
+.shell-more-trigger:focus-visible { box-shadow: var(--focus-ring); outline: none; }
+.project-shell .shell-more-trigger .lb-sidebar-group-label { margin: 0; }
+.shell-more-trigger svg { inline-size: var(--icon); block-size: var(--icon); fill: none; stroke: currentColor; stroke-width: 2; }
+.shell-more[open] > summary svg { transform: rotate(90deg); }
+.shell-more:not([open]):has([aria-current='page']) > summary { background: var(--workspace-selection); }
+.lb-sidebar[data-collapsed='true'] .shell-more-trigger { justify-content: center; padding: 0; }
+.project-shell .lb-sidebar-group-items { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
+.project-shell .lb-sidebar-destination { border-radius: var(--radius-control); color: var(--subtle); font-size: var(--type-sm-size); }
+@media (pointer: fine) and (min-width: 34rem) {
+  .project-shell .lb-sidebar-destination { min-block-size: calc(var(--density-control-compact) + var(--space-half)); }
+}
+.project-shell .lb-sidebar-destination[aria-current='page'] { background: var(--workspace-selection); color: var(--text); box-shadow: none; }
+.project-shell .lb-sidebar-destination[aria-current='page']:focus-visible { box-shadow: var(--focus-ring); }
+.project-shell .lb-sidebar-destination[aria-current='page'] svg { color: var(--workspace-accent); }
+.project-shell .lb-sidebar-destination[aria-current='page'] .lb-sidebar-badge { background: var(--surface); color: var(--subtle); }
 
 /* The main side is ONE scroll container: the page header sticks to its top
    edge as a frosted bar (translucent veil + backdrop blur) with the content
    scrolling beneath it — the reference dashboard's sticky header. */
-.project-shell .lb-shell-main { display: block; padding: 0; min-block-size: 0; overflow-y: auto; overscroll-behavior: contain; }
-.project-shell .shell-page-head { position: sticky; inset-block-start: 0; z-index: 4; display: grid; gap: var(--s2); padding: var(--s3) var(--s4); border-block-end: var(--line) solid var(--border); background: var(--veil); -webkit-backdrop-filter: blur(var(--veil-blur)); backdrop-filter: blur(var(--veil-blur)); box-shadow: var(--elevation-1); }
+.project-shell .lb-shell-main { display: block; container: dashboard-main / inline-size; padding: 0; min-block-size: 0; overflow-y: auto; overscroll-behavior: contain; background: var(--surface); border-inline-start: var(--line) solid var(--hairline); }
+.project-shell .shell-page-head { position: sticky; inset-block-start: 0; z-index: 4; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--s2); min-block-size: var(--density-control); padding: 0 var(--workspace-gutter); border-block-end: var(--line) solid var(--hairline); background: var(--surface); }
+
+/* The full-width Plans layout switches to one pane at 44rem. */
+@container dashboard-main (max-width: 44rem) {
+  .project-shell[data-live='true'] .shell-page-head[data-view='plans']:has(~ .shell-content .plans-workspace[data-panel='detail']) {
+    display: none;
+  }
+}
+
+.project-shell[data-live='true'] .shell-page-head[data-view='overview'] {
+  max-inline-size: 78rem; margin-inline: auto; padding-block: var(--space-2);
+}
+.shell-page-head[data-view='overview'] .shell-page-title {
+  font: var(--strong) var(--type-xl-size)/var(--type-xl-lh) var(--workspace-display);
+  letter-spacing: -.025em;
+}
 .project-shell .shell-page-bar { gap: var(--s3); }
 .project-shell .shell-page-lead { gap: var(--s3); min-inline-size: 0; }
 .project-shell .shell-page-titles { gap: var(--s1); min-inline-size: 0; }
 .project-shell .shell-page-kicker { margin: 0; text-transform: uppercase; letter-spacing: .08em; }
-.project-shell .shell-page-title { margin: 0; font-size: var(--heading); font-weight: var(--strong); letter-spacing: -0.015em; overflow-wrap: anywhere; }
+.project-shell .shell-page-title { margin: 0; font-size: var(--body); font-weight: var(--strong); letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.project-shell .shell-back { background: transparent; border-color: transparent; color: var(--subtle); }
+.project-shell .shell-back:hover { background: var(--hover); }
 .project-shell .shell-page-meta { margin: 0; }
-.shell-context-summary { cursor: pointer; min-block-size: var(--control); align-content: center; }
-.shell-context[open] { overflow-wrap: anywhere; }
-@media (min-width: 64rem) {
-  .project-shell .shell-page-head { display: flex; align-items: start; justify-content: space-between; flex-wrap: wrap; }
-  .project-shell .shell-page-head .shell-context { margin: 0; max-inline-size: var(--measure); }
+.shell-context-summary { cursor: pointer; min-block-size: var(--control); align-content: center; color: var(--subtle); white-space: nowrap; }
+.shell-context[open] { position: relative; }
+.shell-context-body {
+  position: absolute; z-index: 2; inset-inline-end: 0; inline-size: min(24rem, 78vw);
+  display: grid; grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+  gap: var(--space-1) var(--space-2); margin: 0; padding: var(--space-2); overflow-wrap: anywhere;
+  background: var(--elevated); border: var(--line) solid var(--hairline);
+  border-radius: var(--radius-md); box-shadow: var(--elevation-2);
 }
-.project-shell .overview-hero { padding: var(--s3); }
-.project-shell .overview-hero-head { display: none; }
+.shell-context-body dd { margin: 0; color: var(--text); }
 .project-shell .spike-legend-details > summary { cursor: pointer; min-block-size: var(--control); align-content: center; }
 .project-shell .spike-legend-details[open] { flex-basis: 100%; }
 .project-shell .overview-context > summary { cursor: pointer; min-block-size: var(--control); align-content: center; }
 .project-shell .lb-theme-toggle svg { inline-size: var(--icon); block-size: var(--icon); fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .project-shell .shell-content { min-block-size: 0; padding: var(--s4); align-content: start; gap: var(--s4); }
-.project-shell[data-live='true'] .shell-content { gap: var(--s3); padding: var(--s3) var(--s4); }
+.project-shell[data-live='true'] .shell-content { gap: var(--space-3); padding: var(--space-4) var(--workspace-gutter); }
+.project-shell[data-live='true'] .shell-content[data-view='overview'] { max-inline-size: 78rem; margin-inline: auto; padding-block-start: var(--space-3); }
 
 /* The docked regions lose their floating-card chrome inside the dock. */
 .project-shell .lb-dock .spike-inspector,
@@ -146,17 +217,6 @@ body:has(.project-shell[data-initialized='true']) > main > footer { flex: 0 0 au
   .project-shell[data-dock-open='true']::after { content: ''; position: absolute; inset: 0; z-index: 40; background: var(--backdrop); opacity: .35; }
 }
 
-.plan-browser { display: grid; grid-template-columns: minmax(min(18rem, 100%), .7fr) minmax(0, 2fr); gap: var(--s4); align-items: start; }
-.plan-index { position: sticky; inset-block-start: var(--s4); max-block-size: calc(100dvh - var(--s8)); overflow: auto; }
-.plan-index button { display: grid; inline-size: 100%; text-align: start; gap: var(--s1); }
-.plan-index button[hidden] { display: none; }
-.plan-index button[aria-pressed='true'] { background: var(--selected); }
-.plan-filters { gap: var(--s3); }
-.plan-filters label { gap: var(--s1); font-size: var(--type-sm); color: var(--subtle); }
-.plan-filters input,.plan-filters select { inline-size: 100%; min-inline-size: 0; }
-.plan-index > [role='status'] { min-block-size: 0; margin: 0; }
-.plan-results:empty { display: none; }
-.plan-detail { min-inline-size: 0; }
 .research-workspace { min-inline-size: 0; }
 .research-capture label { gap: var(--space-1); }
 .research-capture :is(input,textarea) { inline-size: 100%; min-inline-size: 0; }
@@ -170,12 +230,9 @@ body:has(.project-shell[data-initialized='true']) > main > footer { flex: 0 0 au
 .project-records > section { margin: 0; align-content: start; }
 .project-collection > .notice { margin-block-start: var(--s3); }
 .execution-live > header { margin-block-end: 0; }
-.project-shell[data-live='true'] .spike-sentence > .meta:last-child { display: none; }
-.project-shell[data-live='true'] .overview-view { gap: var(--s2); }
 .project-shell[data-live='true'] .overview-view section { margin-block-start: 0; }
 .project-shell[data-live='true'] .overview-head,.project-shell[data-live='true'] .overview-metrics,
 .project-shell[data-live='true'] .project-spike,.project-shell[data-live='true'] .overview-context { grid-column: 1; }
-.project-shell[data-live='true'] .overview-head { gap: var(--s2); }
 .project-shell[data-live='true'] .overview-sentence { gap: var(--s1); }
 .project-shell[data-live='true'] .overview-sentence h3,.project-shell[data-live='true'] .overview-metrics h3 { font-size: var(--body); }
 .project-shell[data-live='true'] .overview-metric-row { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); }
@@ -198,17 +255,113 @@ body:has(.project-shell[data-initialized='true']) > main > footer { flex: 0 0 au
 /* Narrow: the rail retracts to its icon column and the surface stacks. */
 @media (max-width: 48rem) {
   .project-shell .lb-shell { grid-template-columns: auto minmax(0, 1fr); }
-  .project-shell .lb-sidebar { padding-inline: var(--s1); }
+  .project-shell .lb-sidebar { padding-inline: var(--space-half); }
+  .project-shell .lb-shell-main { border-radius: 0; margin: 0; border-block-end: none; border-inline-end: none; }
   .project-shell .lb-sidebar[data-collapsed='true'] { inline-size: var(--lb-rail-icon); }
   .project-shell .lb-sidebar[data-collapsed='false'] { inline-size: min(var(--lb-rail),50vw); }
   .project-shell .lb-sidebar[data-collapsed='true'] .lb-sidebar-destination { justify-content: center; padding-inline: 0; }
   .project-shell .lb-sidebar .lb-sidebar-group + .lb-sidebar-group { margin-block-start: var(--s2); }
   .project-shell .shell-content { padding: var(--s3); }
-  .plan-browser { grid-template-columns: minmax(0, 1fr); }
-  .plan-index { position: static; max-block-size: none; overflow: visible; }
 }
 
 @media (max-width: 44rem) {
   .project-shell[data-live='true'] .overview-metric-row { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .project-shell .shell-page-bar { flex-wrap: wrap; }
+  .shell-finder-key { display: none; }
+  .lb-topbar { gap: var(--s1); padding-inline: var(--s2); }
+  .project-shell[data-live='true'] .shell-content { padding: var(--space-2) var(--workspace-gutter); }
+  .project-shell[data-live='true'] .shell-content[data-view='overview'] { padding-block-start: var(--space-3); }
+  .project-shell .lb-topbar-lead:has(.shell-connection-status) { display: flex; flex-wrap: nowrap; gap: var(--space-half); }
+  .project-shell .lb-topbar .shell-connection-status[data-state='verified'] { inline-size: var(--space-1); flex: 0 0 var(--space-1); padding: 0; }
+  .project-shell .lb-topbar .shell-connection-status:not([data-state='verified']) { flex: 1; min-inline-size: min(6ch, 40%); }
+  .shell-workspace-identity .lb-topbar-badge { display: none; }
+  .project-shell .shell-dock-label, .project-shell .shell-finder-label { display: none; }
+  .project-shell :is(.shell-finder-trigger, .lb-topbar-details) { justify-content: center; padding-inline: 0; min-inline-size: var(--density-control); }
+  .project-shell .shell-page-head { gap: var(--space-half); padding-block: var(--space-half); }
+  .project-shell .shell-page-lead { gap: var(--space-half); }
+}
+
+@media (max-width: 34rem) {
+  .project-shell .lb-shell {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .project-shell .lb-shell-main { grid-row: 2; border-inline-start: 0; }
+  /* Keep the four daily destinations within reach in narrow embedded panes.
+     The same rail becomes the complete menu when expanded. */
+  .project-shell .lb-sidebar[data-collapsed='true'] {
+    inline-size: 100%; block-size: auto; min-block-size: 0;
+    padding: var(--space-half) var(--space-1);
+    border-block-end: var(--line) solid var(--hairline);
+  }
+  .project-shell .lb-sidebar[data-collapsed='true'] .lb-sidebar-destinations {
+    display: block; overflow: visible;
+  }
+  .project-shell .lb-sidebar[data-collapsed='true'] .lb-sidebar-group:not(:first-child) { display: none; }
+  .project-shell .lb-sidebar[data-collapsed='true'] .lb-sidebar-group-items {
+    grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-half);
+  }
+  .project-shell .lb-sidebar[data-collapsed='true'] .lb-sidebar-destination {
+    flex-direction: column; justify-content: center; gap: var(--space-half);
+    min-block-size: var(--space-6); padding: var(--space-half);
+    font-size: var(--type-xs-size); text-align: center;
+  }
+  .project-shell .lb-sidebar[data-collapsed='true'] .lb-sidebar-destination-label {
+    display: block; flex: 0 0 auto; max-inline-size: 100%;
+  }
+  .project-shell .lb-sidebar[data-collapsed='false'] {
+    inline-size: 100%; block-size: auto; max-block-size: 44dvh; min-block-size: 0;
+    border-block-end: var(--line) solid var(--hairline);
+    padding: var(--space-1) var(--space-2);
+  }
+  .project-shell .lb-sidebar .lb-sidebar-destinations {
+    grid-template-columns: repeat(2,minmax(0,1fr));
+    gap: var(--space-2);
+  }
+  .project-shell .lb-sidebar .lb-sidebar-group + .lb-sidebar-group {
+    margin: 0; padding: 0; border: none;
+  }
+  .project-shell .lb-sidebar-group:first-child > .lb-sidebar-group-label {
+    font-family: var(--sans); font-size: var(--type-sm-size); margin: 0;
+    min-block-size: var(--control); align-content: center;
+  }
+  .project-shell .shell-page-head[data-view='overview'] .shell-page-title { font-size: var(--type-lg-size); }
+  .project-shell[data-live='true'] .shell-page-head[data-view='overview'] { padding-block: var(--space-half); }
+  .lb-topbar { gap: 0; padding-inline: var(--space-half); }
+  .lb-topbar-actions { gap: 0; }
+
+}
+
+@media (max-width: 17rem) {
+  .project-shell[data-initialized='true'] { --workspace-gutter: var(--space-1); }
+  .project-shell > .lb-topbar { flex-wrap: wrap; }
+  .project-shell .lb-topbar-lead { flex-basis: 100%; align-items: center; }
+  .project-shell .lb-topbar-actions {
+    display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr);
+    inline-size: min(100%, calc(3 * var(--density-control))); margin-inline-start: auto;
+  }
+  .project-shell .lb-topbar-actions > button { min-inline-size: 0; padding-inline: 0; }
+  .project-shell .lb-sidebar .lb-sidebar-destinations { grid-template-columns: minmax(0, 1fr); }
+  .project-shell .lb-sidebar[data-collapsed='true'] .lb-sidebar-group-items { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
+
+/* One quiet location bar, one subdued navigation rail. */
+.project-shell[data-initialized='true'] { --lb-rail: 11.25rem; --workspace-gutter: clamp(var(--space-2), 2.5vw, var(--space-5)); }
+.project-shell .lb-sidebar .lb-sidebar-destinations { gap: var(--space-1); }
+.project-shell .lb-sidebar-group:first-child > .lb-sidebar-group-label {
+  color: var(--subtle); font-size: var(--type-xs-size); font-weight: var(--weight-regular); margin-block: var(--space-half);
+}
+.project-shell .lb-sidebar .lb-sidebar-destination { gap: var(--space-1); }
+.project-shell .lb-sidebar-destination svg { inline-size: var(--icon); block-size: var(--icon); }
+.project-shell .lb-sidebar-destination[aria-current='page'] { background: var(--workspace-selection); color: var(--text); }
+.project-shell .lb-sidebar-destination[aria-current='page'] svg { color: var(--product-accent); }
+.project-shell .lb-sidebar-destination[aria-current='page'] .lb-sidebar-badge { background: transparent; }
+.project-shell .shell-page-head[data-view='overview'] .shell-page-title { font-weight: var(--strong); letter-spacing: -.025em; }
+@media (pointer: fine) and (min-width: 34rem) {
+  .project-shell .lb-sidebar-destination { min-block-size: var(--density-control-compact); }
+  .project-shell .lb-topbar :is(button, .shell-finder-trigger) { min-block-size: var(--density-control-compact); }
+}
+@media (max-width: 34rem) {
+  .project-shell .lb-sidebar[data-collapsed='true'] .lb-sidebar-destination { min-block-size: var(--control); gap: var(--space-half); }
+  .project-shell .lb-sidebar[data-collapsed='true'] .lb-sidebar-destination svg { inline-size: var(--icon); block-size: var(--icon); }
 }

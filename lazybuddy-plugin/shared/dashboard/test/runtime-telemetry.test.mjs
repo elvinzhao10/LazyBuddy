@@ -81,6 +81,17 @@ test('resource observations expose bounded identity and provenance without raw t
   assert.ok(!JSON.stringify(result).includes('private-value')); assert.ok(!JSON.stringify(result).includes('private-input'));
 });
 
+test('resource window counts older observations and retains the latest 200', () => {
+  const observations = Array.from({ length: 202 }, (_, index) => ({
+    event: 'worker-resource', payload: { runtime_trace: { kind: 'tool', name: 'lookup', worker_id: `worker:${index}` } },
+  }));
+  const { monitor } = runtimeTelemetry(project, { tasks: [], observations });
+  assert.equal(monitor.trace_total, 202);
+  assert.equal(monitor.trace.length, 200);
+  assert.equal(monitor.trace[0].worker_id, 'worker:201');
+  assert.equal(monitor.trace.at(-1).worker_id, 'worker:2');
+});
+
 test('token bins count normalized requests once and exclude aggregate and cached subsets', () => {
   const final = usage('final', 'final-value', { input_tokens: 100, output_tokens: 10, cached_input: 50 });
   const result = runtimeTelemetry(project, { tasks: [], observations: [usage('delta', 'delta', { input_tokens: 500 }), final] });

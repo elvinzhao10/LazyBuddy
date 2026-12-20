@@ -35,6 +35,10 @@ JOURNAL_DIRECTORY = "edit-journal"
 JOURNAL_LIMIT = 32 * 1024 * 1024
 PLUGIN = Path(__file__).resolve().parents[2]
 REDUCER = PLUGIN / "shared/project/cli.mjs"
+_reducer_spec = importlib.util.spec_from_file_location("project_read_reducer", Path(__file__).with_name("project_read_reducer.py"))
+_reducer = importlib.util.module_from_spec(_reducer_spec)
+_reducer_spec.loader.exec_module(_reducer)
+READ_REDUCER = _reducer.ReadReducer()
 _spec = importlib.util.spec_from_file_location("project_source_reader", PLUGIN / "shared/dashboard/service-read.py")
 _reader = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_reader)
@@ -71,6 +75,8 @@ def now() -> str:
 
 
 def reduce(node: str, action: str, **values: object) -> object:
+    if READ_REDUCER.active:
+        return strict_json(READ_REDUCER.exchange(node, encoded({"action": action, **values})))
     result = subprocess.run([node, str(REDUCER), "--reduce"], input=encoded({"action": action, **values}),
                             capture_output=True, timeout=8, check=False)
     if result.returncode:
@@ -1015,7 +1021,14 @@ def command_captures(files: ProjectFiles, state: dict, command: dict) -> tuple[l
 
 
 def main(arguments: list[str]) -> object:
-    if len(arguments) != 9 or arguments[0] not in ("init", "read", "source", "command", "observe") or len(set(arguments[1::2])) != 4:
+    if arguments[:1] == ["read"]:
+        with READ_REDUCER:
+            return execute(arguments)
+    return execute(arguments)
+
+
+def execute(arguments: list[str]) -> object:
+    if len(arguments) != 9 or arguments[0] not in ("init", "read", "source", "command", "observe", "discover") or len(set(arguments[1::2])) != 4:
         raise ProjectError("INVALID_ARGUMENTS")
     action = arguments[0]
     options = dict(zip(arguments[1::2], arguments[2::2]))
@@ -1053,6 +1066,35 @@ def main(arguments: list[str]) -> object:
                     raise ProjectError("INVALID_OBSERVATION_REQUEST")
     facts = worktree_facts(root)
     registry, registry_root, main_root = resolve_registry(node, root, facts)
+    if action == "discover":
+        if project_id:
+            raise ProjectError("INVALID_ARGUMENTS")
+        if registry is None:
+            # A legacy owner without a neutral registry must still use its explicit ID.
+            legacy = ProjectFiles(root, "", False)
+            legacy.close()
+            raise ProjectError("PROJECT_DISCOVERY_UNAVAILABLE")
+        # Discovery is read-only, even if a source-edit recovery is pending.
+        # Resolve only the already bound registry and confirm its native owner.
+        project_id = registry["project_id"]
+        files = ProjectFiles(root, project_id, False, registry["repository_key"], {"path": REGISTRY_RELATIVE})
+        try:
+            files.enforce_identity(registry, False)
+            before = files.optional("state.json")
+            if before is None:
+                raise ProjectError("PROJECT_NOT_INITIALIZED")
+            state = strict_json(before)
+            if state.get("project_id") != project_id or state.get("runtime") != "LazyBuddy" \
+                    or state.get("repository_key") != files.expected_state_key():
+                raise ProjectError("PROJECT_IDENTITY_MISMATCH")
+            snapshot = reduce(node, "snapshot", state=state, context={})
+            return {"project_id": project_id, "revision": snapshot["revision"],
+                    "sources": [{key: source[key] for key in ("id", "path", "role", "revision", "accepted_sha256")}
+                                for source in snapshot["sources"]],
+                    "plans": [{"id": plan["id"], "title": plan["title"], "source_id": plan["source"]["source_id"]}
+                              for plan in snapshot["plans"]]}
+        finally:
+            files.close()
     if registry is not None and registry["project_id"] != project_id:
         raise ProjectError("PROJECT_IDENTITY_MISMATCH")
     if action == "init" and registry is not None and registry.get("runtime") != "LazyBuddy":
@@ -1119,7 +1161,10 @@ def main(arguments: list[str]) -> object:
                 before = files.optional("state.json")
                 state = strict_json(before)
                 state_changed = True
-            reduce(node, "snapshot", state=state, context={})
+            if READ_REDUCER.active:
+                reduce(node, "validate-read-state", state=state)
+            else:
+                reduce(node, "snapshot", state=state, context={})
             if state["project_id"] != project_id or state["runtime"] != "LazyBuddy" \
                     or state["repository_key"] != files.expected_state_key():
                 raise ProjectError("PROJECT_IDENTITY_MISMATCH")
@@ -1202,7 +1247,8 @@ def main(arguments: list[str]) -> object:
                     context["worktreeObservations"] = [{**entry, "kind": "main" if index == 0 else "linked",
                                                         "current": entry["root"] == root}
                                                        for index, entry in enumerate(facts)]
-            snapshot = reduce(node, "snapshot", state=state, context=context)
+            snapshot = (reduce(node, "snapshot", context=context) if READ_REDUCER.active
+                        else reduce(node, "snapshot", state=state, context=context))
             # A link is identity only. Native execution, consumption and proof stay unobserved here.
             if action == "observe":
                 return {"receipt": observation_receipt, "snapshot": snapshot}
@@ -1236,7 +1282,7 @@ def main(arguments: list[str]) -> object:
 if __name__ == "__main__":
     try:
         sys.stdout.buffer.write(encoded(main(sys.argv[1:])))
-    except ProjectError as error:
+    except (ProjectError, _reducer.ReducerError) as error:
         sys.stderr.write(str(error) + "\n"); sys.exit(65)
     except (OSError, ValueError, TypeError, KeyError, AttributeError, _reader.UnsafeReferenceError):
         sys.stderr.write("UNSAFE_PROJECT_INPUT\n"); sys.exit(65)

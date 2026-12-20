@@ -1,13 +1,45 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile, writeFile, symlink, mkdir, unlink, chmod } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { readFile, writeFile, symlink, mkdir, unlink, chmod, mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
 import { request, createServer } from 'node:http';
 import { serviceFixture, http } from './service-fixture.mjs';
 import { amendment, filesBelow, processCall } from './command-fixture.mjs';
 import { encodeCursor } from '../service-snapshot.mjs';
 import { sign, started } from '../service-identity.mjs';
 import './service-adversarial-cases.mjs';
+
+test('macOS sandbox inspection matches the ordinary process start identity', {
+  skip: process.platform !== 'darwin' || !existsSync('/usr/bin/sandbox-exec'),
+}, async () => {
+  const startedOutside = await started(process.pid);
+  assert.ok(startedOutside);
+  const identity = new URL('../service-identity.mjs', import.meta.url).href;
+  const lookup = `const { started } = await import(${JSON.stringify(identity)});
+    console.log(JSON.stringify([await started(${process.pid}), await started(2147483647)]));`;
+  const recipe = '(version 1) (allow default) (deny network-outbound)';
+  const result = await processCall(['/usr/bin/sandbox-exec', '-p', recipe,
+    process.execPath, '--input-type=module', '-e', lookup]);
+  assert.equal(result.code, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), [startedOutside, null]);
+});
+
+test('the dashboard CLI dispatches through a symlinked entry path', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dashboard-entry-'));
+  try {
+    const alias = join(root, 'dashboard');
+    await symlink(fileURLToPath(new URL('../', import.meta.url)), alias, 'junction');
+    const request = await processCall([process.execPath, join(alias, 'service.mjs'), 'invalid-action']);
+    assert.equal(request.code, 65);
+    assert.equal(request.stdout, '');
+    assert.deepEqual(JSON.parse(request.stderr), { status: 'rejected', code: 'INVALID_ARGV' });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 test('authenticated typed HTTP authority: exact binding, actor, CAS, collision, restart and static allowlist', async () => {
   const f = await serviceFixture();

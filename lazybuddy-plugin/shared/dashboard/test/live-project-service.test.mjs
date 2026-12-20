@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile, unlink, symlink } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, relative, sep } from 'node:path';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -118,15 +118,63 @@ test('authenticated project routes read native state and registered Markdown thr
   } finally { await f.cleanup(); }
 });
 
-test('an initialized project starts the authenticated shell before any native run exists', async () => {
+test('Buddy MCP opens an authenticated project dashboard before any native run exists', async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'live-project-only-')));
   const args = ['--project-root', root, '--project-id', 'project:b1', '--asset-root', join(plugin, 'shared/dashboard/ui')];
   let live = null;
   try {
     assert.equal((await projectCall(root, 'init')).code, 0);
-    const started = await processCall([process.execPath, serviceCLI, 'start', ...args]);
-    assert.equal(started.code, 0, started.stderr); live = JSON.parse(started.stdout);
+    const requests = [
+      { id: 1, method: 'tools/list' },
+      { id: 2, method: 'tools/call', params: { name: 'dashboard_service',
+        arguments: { action: 'open', project_id: 'project:b1', run_id: '' } } },
+      { id: 3, method: 'tools/call', params: { name: 'dashboard_service',
+        arguments: { action: 'open', project_id: 'project:b1' } } },
+      { id: 4, method: 'tools/call', params: { name: 'dashboard_service',
+        arguments: { action: 'status', project_id: 'project:b1' } } },
+      { id: 5, method: 'tools/call', params: { name: 'open_dashboard', arguments: { project_id: 'project:b1' } } },
+      { id: 6, method: 'initialize', params: { protocolVersion: '2024-11-05',
+        capabilities: { extensions: { 'io.modelcontextprotocol/ui': { mimeTypes: ['text/html;profile=mcp-app'] } } } } },
+      { id: 7, method: 'tools/list' },
+      { id: 8, method: 'resources/list' },
+      { id: 9, method: 'resources/read', params: { uri: 'ui://lazybuddy/dashboard-launcher' } },
+      { id: 10, method: 'resources/read', params: { uri: 'file:///outside' } },
+      { id: 11, method: 'tools/call', params: { name: 'open_dashboard', arguments: { project_id: 'project:b1' } } },
+    ];
+    const report = await processCall(['bash', join(plugin, 'mcp/status-dashboard/server.sh')],
+      requests.map(request => JSON.stringify({ jsonrpc: '2.0', ...request })).join('\n') + '\n',
+      { CWD: root, CODEBUDDY_PLUGIN_ROOT: plugin, LAZYBUDDY_MCP_MODE: 'orchestrated' });
+    assert.equal(report.code, 0, report.stderr);
+    const [list, invalid, opened, status, unavailable, hello, appTools, resources, asset, invalidUri, app] = report.stdout.trim().split('\n').map(line => JSON.parse(line));
+    if (opened.result) live = JSON.parse(opened.result.content[0].text);
+    assert.deepEqual(list.result.tools.find(tool => tool.name === 'dashboard_service').inputSchema.required,
+      ['action', 'project_id']);
+    assert.equal(invalid.error.code, -32602, 'an explicit invalid run cannot fall back to project mode');
+    assert.ok(live, JSON.stringify(opened));
+    assert.equal(live.identity.runId, null);
+    assert.equal(live.context_copy, null);
+    assert.match(live.browser_routes.workbuddy.open, /right sidebar/);
+    assert.match(live.browser_routes['codebuddy-ide'].open, /New Browser Tab/);
+    assert.equal(live.browser_routes['codebuddy-cli'].surface, 'system-browser');
+    const receipt = JSON.parse(status.result.content[0].text);
+    assert.equal(receipt.url, live.url);
+    assert.equal(receipt.browser_routes, undefined);
+    const uri = 'ui://lazybuddy/dashboard-launcher';
+    assert.equal(list.result.tools.some(tool => tool.name === 'open_dashboard'), false);
+    assert.equal(unavailable.error.code, -32601);
+    assert.ok(hello.result.capabilities.resources);
+    assert.deepEqual(appTools.result.tools.find(tool => tool.name === 'open_dashboard')._meta.ui, { resourceUri: uri });
+    assert.deepEqual(resources.result.resources.map(resource => resource.uri), [uri]);
+    assert.equal(asset.result.contents[0].mimeType, 'text/html;profile=mcp-app');
+    assert.match(asset.result.contents[0].text, /ui\/open-link/);
+    assert.equal(invalidUri.error.code, -32602);
+    assert.deepEqual(app.result.structuredContent, { url: live.url, scope: 'project',
+      credential_file: relative(root, live.credential_file).split(sep).join('/') });
+    assert.deepEqual(app.result._meta.ui, { resourceUri: uri });
+    assert.ok(!JSON.stringify(app.result).includes(live.credential_file));
+    assert.ok(!JSON.stringify(app.result).includes(live.identity.instance));
     const credential = await readFile(live.credential_file, 'utf8');
+    assert.ok(!report.stdout.includes(credential));
     const session = await http(live.url, '/api/session', { body: {}, headers: { 'x-dashboard-bootstrap': credential } });
     assert.equal(session.status, 200); const authorization = `Bearer ${session.value.token}`;
     const project = await http(live.url, '/api/project', { headers: { authorization } });

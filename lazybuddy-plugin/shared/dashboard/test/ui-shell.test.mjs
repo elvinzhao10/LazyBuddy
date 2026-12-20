@@ -121,9 +121,86 @@ function stubGuardedView() {
   return view;
 }
 
-test('pre-init stays the IO-2 baseline: no frame, the same self-explaining notice', async () => {
+test('decision hash changes cannot bypass a pending dirty guard and Keep editing clears the rejected route', async t => {
   storage.clear();
-  const { shell } = mountShell({ bundle: null });
+  const savedGlobals = new Map(['location', 'history', 'addEventListener', 'removeEventListener']
+    .map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
+  const listeners = new Map();
+  const address = new URL('http://localhost:4321/');
+  const browserHistory = { state: null, replaceState(state, _title, next) {
+    this.state = state;
+    if (next !== undefined) address.href = new URL(next, address).href;
+  } };
+  for (const [name, value] of Object.entries({ location: address, history: browserHistory,
+    addEventListener: (type, listener) => {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(listener);
+    },
+    removeEventListener: (type, listener) => listeners.get(type)?.delete(listener),
+  })) Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
+  let mountedShell;
+  t.after(() => {
+    if (mountedShell) {
+      mountedShell.state.bundle = null;
+      mountedShell.shell.update();
+      mountedShell.shell.element.remove();
+    }
+    for (const [name, descriptor] of savedGlobals) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else delete globalThis[name];
+    }
+  });
+  const linkedProject = { ...project, repository_key: `repo:${'a'.repeat(64)}` };
+  const guarded = stubGuardedView();
+  const { opened, views } = stubViews();
+  const entered = [];
+  const open = views.plans.open;
+  views.plans.open = (planId, options) => {
+    entered.push(options?.decision?.decisionId);
+    open(planId);
+  };
+  mountedShell = mountShell({ bundle: overviewBundle(linkedProject), views: { ...views, project: guarded } });
+  const { shell } = mountedShell;
+  await settle();
+  shell.selectDestination('project');
+  guarded.draft();
+  const visit = decisionId => {
+    address.hash = '#decision?' + new URLSearchParams({ project: linkedProject.project_id,
+      repository: linkedProject.repository_key, plan: 'plan:shell', item: decisionId, revision: '1' });
+    for (const listener of listeners.get('hashchange') ?? []) listener();
+  };
+  visit('decision:first');
+  assert.equal(guarded.asked(), 1);
+  assert.equal(shell.getStats().activeDestination, 'project');
+  visit('decision:second');
+  assert.equal(guarded.asked(), 1, 'a second hash does not open another confirmation');
+  assert.equal(shell.getStats().activeDestination, 'project', 'a second hash cannot bypass pending confirmation');
+  assert.deepEqual(opened, [], 'neither decision route mounts before Discard');
+  guarded.settle(false);
+  await settle();
+  assert.equal(shell.getStats().activeDestination, 'project');
+  assert.equal(guarded.isDirty(), true, 'Keep editing retains the draft');
+  assert.equal(address.hash, '', 'the rejected decision fragment cannot reopen after reload');
+  visit('decision:third');
+  assert.equal(guarded.asked(), 2, 'a later request can ask again');
+  visit('decision:fourth');
+  guarded.settle(true);
+  await settle();
+  assert.equal(shell.getStats().activeDestination, 'plans');
+  assert.deepEqual(opened, ['plan:shell']);
+  assert.deepEqual(entered, ['decision:third']);
+  assert.equal(address.hash, '', 'discard cannot retain a newer ignored decision fragment');
+  visit('decision:fifth');
+  shell.selectDestination('overview');
+  shell.goBack();
+  assert.deepEqual(entered, ['decision:third', 'decision:fifth', 'decision:fifth']);
+  assert.equal(new URLSearchParams(address.hash.slice('#decision?'.length)).get('item'), 'decision:fifth',
+    'Back restores the exact decision fragment for reload');
+});
+
+test('pre-init setup survives unchanged polls and yields to the initialized frame', async () => {
+  storage.clear();
+  const { shell, state } = mountShell({ bundle: null });
   await settle();
   const root = shellRoot(shell);
   assert.equal(root.dataset.initialized, 'false');
@@ -136,9 +213,16 @@ test('pre-init stays the IO-2 baseline: no frame, the same self-explaining notic
   assert.ok(notice, 'the pre-init notice renders');
   assert.equal(notice.querySelectorAll('.status')[0].dataset.state, 'unavailable');
   assert.equal(notice.querySelectorAll('p')[0].textContent,
-    'This service exposes no initialized project record, so the project destinations do not render. '
-    + 'Project initialization stays explicit opt-in (IO-2); nothing here creates or mutates a registry.',
-    'the pre-init explanation stays byte-identical to the baseline');
+    'Initialize the project in your workspace. Plans and project activity will appear here when it is ready.');
+  const toggle = root.querySelector('[data-testid="shell-theme-toggle"]');
+  toggle.focus();
+  shell.update();
+  assert.equal(root.querySelector('[data-testid="shell-theme-toggle"]'), toggle);
+  assert.equal(document.activeElement, toggle);
+  state.bundle = overviewBundle(project);
+  shell.update();
+  assert.equal(root.dataset.initialized, 'true');
+  assert.equal(root.querySelector('[data-testid="shell-uninitialized"]'), null);
 });
 
 test('the live connection status retains its identity in the compact shell bar', async () => {
@@ -174,11 +258,16 @@ test('the frame mounts after init: grouped static sidebar, one content surface, 
   const destinations = [...root.querySelectorAll('[data-destination]')];
   assert.equal(destinations.length, PROJECT_DESTINATIONS.length, 'all sidebar destinations render (incl. the V2-T4 health row)');
   assert.ok(destinations.every(control => !control.disabled), 'every destination is selectable; missing data never disables a control');
-  assert.deepEqual(destinations.map(control => control.dataset.destination), PROJECT_DESTINATIONS.map(entry => entry.id));
+  assert.deepEqual(destinations.map(control => control.dataset.destination),
+    ['overview', 'project', 'plans', 'execution', 'health', 'git', 'evidence', 'research']);
+  const more = root.querySelector('.shell-more');
+  assert.ok(!more.open, 'the four everyday routes are visible without expanding More');
+  assert.deepEqual([...more.querySelectorAll('[data-destination]')].map(control => control.dataset.destination),
+    ['health', 'git', 'evidence', 'research']);
   const groups = [...root.querySelectorAll('.lb-sidebar-group-label')];
-  assert.deepEqual(groups.map(node => node.textContent), ['Workspace', 'Observation'], 'destinations group under section headers');
+  assert.deepEqual(groups.map(node => node.textContent), ['Workspace', 'More'], 'destinations group under section headers');
   assert.deepEqual([...root.querySelectorAll('.lb-sidebar-group')].map(node => node.querySelectorAll('[data-destination]').length),
-    [4, 4], 'Workspace carries overview/project/plans/health; Observation carries the four observation rows');
+    [4, 4], 'the workspace and secondary destinations each have four rows');
   assert.equal(destinationButton(shell, 'overview').getAttribute('aria-current'), 'page', 'the sidebar marks the current destination');
   assert.ok(destinationButton(shell, 'overview').querySelector('svg'), 'rows are icon+label');
   // T20-RF count badges: the projection feeds the plans count; the empty
@@ -194,7 +283,7 @@ test('the frame mounts after init: grouped static sidebar, one content surface, 
   assert.equal(root.querySelector('[data-testid="shell-page-title"]').textContent, 'Overview', 'the page header names the destination');
   assert.equal(root.querySelector('[data-testid="shell-back"]'), null, 'no back affordance at the base of the stack');
   assert.equal(root.querySelector('[data-testid="shell-title"]').textContent, 'project:shell', 'the project name leads the context meta');
-  assert.match(root.querySelector('[data-testid="shell-context"]').textContent, /branch main @ b{12}/, 'worktree context in the header');
+  assert.match(root.querySelector('[data-testid="shell-context"]').textContent, /BranchmainCommitb{12}/, 'worktree context in the header');
   assert.ok(root.querySelector('[data-testid="shell-content"] [data-testid="overview-view"]'), 'the overview renders inside the single content region');
   assert.equal(root.querySelector('[data-testid="shell-content"]').children.length, 1, 'exactly one mounted surface');
   assert.equal(root.querySelectorAll('h1').length, 1, 'exactly one h1 (the page title)');
@@ -210,7 +299,22 @@ test('the frame mounts after init: grouped static sidebar, one content surface, 
   assert.equal(root.querySelector('[data-testid="overview-view"] [data-testid="overview-records"]'), null,
     'no inline contributing-records region remains in the overview');
   assert.equal(root.querySelector('.lb-sidebar-footer'), null, 'the redundant identity footer is removed');
-  assert.ok(root.querySelector('.lb-sidebar [data-testid="shell-collapse"]'), 'navigation owns its retract control');
+  assert.ok(root.querySelector('.lb-topbar [data-testid="shell-collapse"]'), 'navigation control stays available when the narrow rail is hidden');
+});
+
+test('opaque host project IDs use an observed workspace name without losing identity', async () => {
+  storage.clear();
+  const id = `trae:${'a'.repeat(64)}`;
+  const opaque = { ...project, project_id: id, worktrees: { ...project.worktrees, entries: [
+    { ...project.worktrees.entries[0], root: '/tmp/Venue rollout' },
+  ] } };
+  const { shell } = mountShell({ bundle: overviewBundle(opaque) });
+  await settle();
+  const root = shellRoot(shell);
+  assert.equal(root.querySelector('.lb-topbar-title').textContent, 'Venue rollout');
+  assert.equal(root.querySelector('.lb-topbar-title').title, id);
+  assert.match(root.querySelector('[data-testid="shell-context"]').textContent, new RegExp(id));
+  assert.equal(overviewBundle({ ...opaque, worktrees: null }).project_name, 'Workspace · aaaaaa');
 });
 
 test('node details contain projected information and remain dismissed through polling', async () => {
@@ -280,11 +384,12 @@ test('the V2-T1 compact icon top bar replaces the stacked header', async () => {
   const root = shellRoot(shell);
   const bar = root.querySelector('[data-testid="shell-topbar"]');
   assert.ok(bar, 'the top bar renders as part of the shell');
+  assert.equal(root.dataset.product, 'LazyBuddy', 'the frame provides accent tokens to the bar and rail');
   assert.equal(root.querySelectorAll('.lb-topbar').length, 1, 'exactly one bar, rendered by the shell (not the host page)');
   assert.ok(bar.querySelector('.lb-topbar-badge'), 'the product badge leads the bar');
-  assert.equal(bar.querySelector('[data-testid="shell-bar-title"]').textContent, 'Overview',
-    'the bar title names the current destination');
-  assert.match(bar.querySelector('[data-testid="shell-bar-title"]').className, /lb-topbar-title/, 'the title is the single truncating line');
+  assert.equal(bar.querySelector('.lb-topbar-title').textContent, 'Shell', 'the workspace identity stays in the bar');
+  assert.equal(root.querySelector('[data-testid="shell-page-title"]').textContent, 'Overview');
+  assert.equal(bar.querySelector('.shell-finder-trigger').getAttribute('aria-keyshortcuts'), 'Control+K Meta+K');
   const toggle = bar.querySelector('[data-testid="shell-theme-toggle"]');
   assert.ok(toggle, 'the theme icon-toggle renders in the bar');
   assert.equal(toggle.tagName, 'BUTTON', 'the toggle is a button, not a select');
@@ -292,22 +397,21 @@ test('the V2-T1 compact icon top bar replaces the stacked header', async () => {
   assert.ok(toggle.querySelector('svg'), 'the toggle carries its glyph');
   assert.equal(toggle.getAttribute('aria-pressed'), 'true', 'aria-pressed reflects the resolved dark default');
   const dockTriggerInBar = bar.querySelector('[data-testid="shell-dock-trigger"]');
+  assert.equal(dockTriggerInBar.getAttribute('aria-label'), 'Inspector');
   assert.ok(dockTriggerInBar, 'the dock trigger icon renders in the bar');
   assert.equal(root.querySelector('.lb-shell [data-testid="shell-dock-trigger"]'), null, 'the page head no longer carries the dock trigger');
-  const collapse = root.querySelector('.lb-sidebar [data-testid="shell-collapse"]');
-  assert.ok(collapse, 'the rail collapse control stays inside the sidebar');
-  assert.equal(bar.querySelector('[data-testid="shell-collapse"]'), null, 'no out-of-context retract button remains');
-  assert.equal(root.querySelector('.lb-sidebar .lb-sidebar-collapse'), null, 'the rail itself carries no collapse control');
+  const collapse = bar.querySelector('[data-testid="shell-collapse"]');
+  assert.ok(collapse, 'the rail control stays with the workspace identity');
+  assert.equal(collapse.getAttribute('aria-controls'), 'workspace-navigation');
+  assert.equal(root.querySelector('.lb-sidebar [data-testid="shell-collapse"]'), null, 'there is only one navigation control');
   assert.equal(collapse.getAttribute('aria-expanded'), 'true');
   assert.equal(root.querySelectorAll('[aria-label="Density"]').length, 0, 'no density segmented control mounts anywhere in the shell');
 
   shell.selectDestination('plans');
   shell.openPlan('plan:shell');
-  assert.equal(bar.querySelector('[data-testid="shell-bar-title"]').textContent, 'Plan · Shell frame plan',
-    'the bar title follows the open item');
+  assert.equal(root.querySelector('[data-testid="shell-page-title"]').textContent, 'Plan · Shell frame plan');
   shell.selectDestination('evidence');
-  assert.equal(bar.querySelector('[data-testid="shell-bar-title"]').textContent, 'Evidence',
-    'the bar title follows the destination');
+  assert.equal(root.querySelector('[data-testid="shell-page-title"]').textContent, 'Evidence');
 });
 
 test('the theme icon-toggle cycles light -> dark -> system and persists under lazyseries-theme (stale_state)', async () => {
@@ -490,19 +594,14 @@ test('collapse matrix: button, Cmd+B, Ctrl+B, reload restore, <=48rem auto-retra
   assert.equal(dom.document.activeElement, control, 'the bar control keeps focus through its own toggle');
 });
 
-test('section headers are divider rules: hairline + small uppercase label, icon rows, icon-only rail (V2-T2)', async () => {
+test('named navigation groups and destination icons work in both rail states', async () => {
   storage.clear();
   const { shell } = mountShell();
   await settle();
   const rail = shellRoot(shell).querySelector('.lb-sidebar');
   const labels = [...rail.querySelectorAll('.lb-sidebar-group-label')];
-  assert.deepEqual(labels.map(node => node.textContent), ['Workspace', 'Observation'], 'the divider labels render');
+  assert.deepEqual(labels.map(node => node.textContent), ['Workspace', 'More'], 'the divider labels render');
   for (const label of labels) assert.match(label.className, /lb-sidebar-group-label/, 'the label carries the divider class');
-  const css = await readFile(new URL('../ui/project-shell.css', import.meta.url), 'utf8');
-  const rule = /\.lb-sidebar-group-label\s*\{[^}]*\}/.exec(css)?.[0] ?? '';
-  assert.match(rule, /text-transform:\s*uppercase/, 'the label is small uppercase type');
-  assert.match(rule, /var\(--caption\)/, 'caption size');
-  assert.match(css, /\.lb-sidebar-group-label::after\s*\{[^}]*border-block-start:\s*var\(--line\) solid var\(--hairline\)/, 'the hairline rule fills the divider');
   // Icons stay visible on every row in both rail states.
   assert.ok([...rail.querySelectorAll('.lb-sidebar-destination')].every(control => control.querySelector('svg')), 'every row carries its icon');
   shell.selectDestination('git');
@@ -791,7 +890,7 @@ test('rapid dock open/close churn stays consistent across navigation (cancel_res
 // icon vocabulary of the sidebar library is out of scope for this task, so
 // the shell swaps the health row's fallback grid glyph for the pulse after
 // the rail mounts — label, tooltip and hit area stay the library's own.
-test('the health destination renders in the Workspace group with the pulse glyph', async () => {
+test('opening Health reveals its pulse glyph in More', async () => {
   storage.clear();
   const { shell } = mountShell();
   await settle();
@@ -802,6 +901,7 @@ test('the health destination renders in the Workspace group with the pulse glyph
   assert.equal(glyph?.getAttribute('d'), 'M22 12h-4l-3 9L9 3l-3 9H2', 'the health row carries the pulse glyph');
   assert.equal(row.disabled, false, 'the destination is selectable; missing data renders an unavailable view, never a disabled control');
   assert.equal(shell.selectDestination('health'), true);
+  assert.equal(shellRoot(shell).querySelector('.shell-more').open, true);
   const unavailable = shellRoot(shell).querySelector('[data-testid="shell-destination-unavailable"]');
   assert.ok(unavailable, 'without a mounted health view the honest unavailable panel renders');
   assert.equal(unavailable.dataset.destination, 'health');
@@ -922,6 +1022,8 @@ test('polling refresh updates the overview in place and never resets the locatio
   const overviewBefore = shellRoot(shell).querySelector('[data-testid="overview-view"]');
   shell.openPlan('plan:shell');
 
+  const disclosure = shellRoot(shell).querySelector('[data-testid="shell-context"]');
+  disclosure.open = true;
   state.bundle = overviewBundle({ ...project, revision: 9 });
   shell.update();
   await settle();
@@ -929,7 +1031,9 @@ test('polling refresh updates the overview in place and never resets the locatio
   assert.equal(shell.getStats().activeDestination, 'plans', 'the destination survives the refresh');
   assert.ok(views.plans.element.parentNode, 'the plans surface remains the mounted content');
   assert.equal(shellRoot(shell).querySelector('[data-testid="overview-view"]'), null, 'the fresh overview stays parked until the destination is visited again');
-  assert.match(shellRoot(shell).querySelector('[data-testid="shell-context"]').textContent, /revision 9/, 'the header context reflects the new revision');
+  assert.ok(shellRoot(shell).querySelector('[data-testid="shell-context"]') === disclosure, 'polling preserves the project disclosure');
+  assert.equal(disclosure.open, true);
+  assert.match(disclosure.textContent, /Projection revision9/, 'the context reflects the new revision');
   assert.ok(shellRoot(shell).querySelector('[data-testid="dock-panel"] [data-testid="overview-records"]'),
     'the docked records region re-adopts the fresh overview');
   shell.selectDestination('overview');
@@ -1056,4 +1160,324 @@ test('the back affordance and the destination shortcut respect the same leave gu
   assert.equal(shell.getStats().activeDestination, 'overview', 'discard lets the shortcut navigation complete');
   assert.equal(shell.getStats().historyDepth, 2, 'the discard path pushed the left location exactly once');
   assert.equal(guarded.isDirty(), false);
+});
+
+
+function browserNavigation(t, href = 'http://localhost:4321/') {
+  const names = ['location', 'history', 'addEventListener', 'removeEventListener'];
+  const originals = new Map(names.map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
+  const address = new URL(href);
+  const listeners = new Map();
+  const entries = [{ url: address.href, state: null }];
+  let index = 0;
+  const emit = type => { for (const listener of listeners.get(type) ?? []) listener({ state: entries[index].state }); };
+  const browser = {
+    get state() { return entries[index].state; },
+    get length() { return entries.length; },
+    pushState(state, _title, url) {
+      address.href = new URL(url ?? address.href, address).href;
+      entries.splice(++index, entries.length, { url: address.href, state });
+    },
+    replaceState(state, _title, url) {
+      address.href = new URL(url ?? address.href, address).href;
+      entries[index] = { url: address.href, state };
+    },
+    go(delta) {
+      const next = index + delta;
+      if (next < 0 || next >= entries.length) return;
+      index = next;
+      const oldHash = address.hash;
+      address.href = entries[index].url;
+      emit('popstate');
+      if (oldHash !== address.hash) emit('hashchange');
+    },
+    back() { this.go(-1); },
+    forward() { this.go(1); },
+  };
+  for (const [name, value] of Object.entries({ location: address, history: browser,
+    addEventListener: (type, listener) => {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(listener);
+    },
+    removeEventListener: (type, listener) => listeners.get(type)?.delete(listener),
+  })) Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
+  t.after(() => {
+    for (const prev of mounted) { prev.state.bundle = null; prev.shell.update(); prev.shell.element.remove(); }
+    mounted.length = 0;
+    for (const [name, descriptor] of originals) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else delete globalThis[name];
+    }
+  });
+  return { browser, address };
+}
+
+test('destination URLs support browser Back/Forward and reload without session storage', t => {
+  storage.clear();
+  const { browser, address } = browserNavigation(t);
+  const { views, opened } = stubViews();
+  let { shell } = mountShell({ views });
+  shell.selectDestination('plans');
+  assert.equal(address.searchParams.get('view'), 'plans', 'Plans must have a shareable URL');
+  shell.selectDestination('evidence');
+  assert.equal(browser.length, 3, 'each destination creates a browser history entry');
+  browser.back();
+  assert.equal(shell.getStats().activeDestination, 'plans');
+  browser.forward();
+  assert.equal(shell.getStats().activeDestination, 'evidence');
+  shell.openPlan('plan:shell');
+  assert.equal(address.searchParams.get('plan'), 'plan:shell');
+  storage.clear();
+  ({ shell } = mountShell({ views }));
+  assert.deepEqual(shell.getStats().location, { destination: 'plans', item: 'plan:plan:shell' });
+  assert.equal(opened.at(-1), 'plan:shell');
+  assert.equal(shell.goBack(), true);
+  assert.equal(shell.getStats().activeDestination, 'evidence', 'shell Back follows the same browser stack after reload');
+  browser.forward();
+  assert.equal(shell.getStats().location.item, 'plan:plan:shell');
+});
+
+test('empty research archive stays out of navigation until visited or populated', t => {
+  storage.clear();
+  browserNavigation(t);
+  const { shell, state } = mountShell({ views: stubViews().views });
+  const legacy = destinationButton(shell, 'research').parentNode;
+  assert.equal(legacy.hidden, true);
+  shell.selectDestination('research');
+  assert.equal(legacy.hidden, false);
+  shell.selectDestination('overview');
+  assert.equal(legacy.hidden, true);
+  state.bundle = overviewBundle({ ...project, research: [{ id: 'research:archive' }] });
+  shell.update();
+  assert.equal(legacy.hidden, false);
+});
+
+test('Agents link opens the execution destination and keeps the existing route', t => {
+  storage.clear();
+  const { browser, address } = browserNavigation(t, 'http://localhost:4321/?view=agents');
+  const { shell } = mountShell({ views: stubViews().views });
+  assert.equal(shell.getStats().activeDestination, 'execution');
+  assert.equal(address.searchParams.get('view'), 'execution');
+  shell.selectDestination('overview');
+  browser.back();
+  assert.equal(shell.getStats().activeDestination, 'execution');
+});
+
+test('work canvas opens directly and survives reload and browser history', t => {
+  storage.clear();
+  const { browser, address } = browserNavigation(t, 'http://localhost:4321/?view=canvas&plan=plan%3Ashell');
+  const { views } = stubViews();
+  const opened = [];
+  views.plans.open = (id, options) => opened.push({ id, canvas: options.canvas });
+  let { shell } = mountShell({ views });
+  assert.deepEqual(opened.at(-1), { id: 'plan:shell', canvas: true });
+  assert.equal(address.searchParams.get('view'), 'canvas');
+  assert.equal(shell.getStats().activeDestination, 'plans');
+  shell.openPlan('plan:shell');
+  assert.equal(address.searchParams.get('view'), 'plans');
+  assert.deepEqual(opened.at(-1), { id: 'plan:shell', canvas: false });
+  browser.back();
+  assert.deepEqual(opened.at(-1), { id: 'plan:shell', canvas: true });
+  storage.clear();
+  ({ shell } = mountShell({ views }));
+  assert.deepEqual(opened.at(-1), { id: 'plan:shell', canvas: true });
+  browser.forward();
+  assert.deepEqual(opened.at(-1), { id: 'plan:shell', canvas: false });
+});
+
+test('canvas link without an available plan opens the plans list', t => {
+  storage.clear();
+  const { address } = browserNavigation(t, 'http://localhost:4321/?view=canvas&plan=missing');
+  const { views, opened } = stubViews();
+  const { shell } = mountShell({ views });
+  assert.deepEqual(shell.getStats().location, { destination: 'plans', item: null });
+  assert.equal(address.searchParams.get('view'), 'plans');
+  assert.equal(address.searchParams.has('plan'), false);
+  assert.equal(opened.length, 0);
+});
+
+test('explicit destination URL wins over stale session selection', t => {
+  storage.set('lazybuddy-shell-nav', JSON.stringify({ location: { destination: 'plans', item: null } }));
+  browserNavigation(t, 'http://localhost:4321/?view=git');
+  const { shell } = mountShell({ views: stubViews().views });
+  assert.equal(shell.getStats().activeDestination, 'git');
+});
+
+test('registered Evidence opens by exact artifact ID across history and reload', t => {
+  storage.clear();
+  const { browser, address } = browserNavigation(t);
+  const { views } = stubViews();
+  const artifactId = 'artifact:reports/delivery.log';
+  const opened = [];
+  const element = dom.document.createElement('section');
+  views.evidence = {
+    element,
+    locationForArtifact(id) {
+      if (id !== artifactId) return null;
+      return { id: `evidence:${id}`, artifactId: id, destination: 'evidence', title: 'Delivery evidence',
+        content: element, enter: () => opened.push(id) };
+    },
+  };
+
+  let { shell } = mountShell({ views });
+  shell.openPlan('plan:shell');
+  shell.openItem(views.evidence.locationForArtifact(artifactId));
+  assert.equal(address.searchParams.get('artifact'), artifactId);
+  assert.equal(address.searchParams.has('plan'), false);
+  browser.back();
+  assert.equal(shell.getStats().location.item, 'plan:plan:shell');
+  browser.forward();
+  assert.equal(shell.getStats().location.item, `evidence:${artifactId}`);
+
+  storage.clear();
+  ({ shell } = mountShell({ views }));
+  assert.equal(shell.getStats().location.item, `evidence:${artifactId}`);
+  assert.deepEqual(opened, [artifactId, artifactId, artifactId]);
+
+  address.searchParams.set('artifact', 'reports/unregistered.log');
+  ({ shell } = mountShell({ views }));
+  assert.deepEqual(shell.getStats().location, { destination: 'evidence', item: null });
+  assert.equal(address.searchParams.has('artifact'), false);
+});
+
+test('an Agents item restores the exact run, task, and attempt through browser history', t => {
+  storage.clear();
+  const { browser, address } = browserNavigation(t);
+  const { views } = stubViews();
+  const executionLink = { runId: 'run:coverage', nativeProjectId: 'project:native',
+    taskId: 'task:check', attemptId: 'attempt:2', planId: 'plan:shell' };
+  const runLink = { runId: executionLink.runId, nativeProjectId: executionLink.nativeProjectId, planId: executionLink.planId };
+  const opened = [];
+  const content = dom.document.createElement('section');
+  const id = 'execution:coverage/check/2';
+  views.execution = {
+    element: content,
+    locationForRun(link) {
+      if (!Object.entries(runLink).every(([key, value]) => link[key] === value)) return null;
+      return { id: 'execution:coverage', destination: 'execution', title: 'Run coverage', content, executionLink: runLink,
+        enter: () => opened.push(runLink) };
+    },
+    locationForTask(link) {
+      if (!Object.entries(executionLink).every(([key, value]) => link[key] === value)) return null;
+      return { id, destination: 'execution', title: 'Check coverage', content, executionLink,
+        enter: () => opened.push(link) };
+    },
+  };
+  let { shell } = mountShell({ views });
+  shell.openPlan('plan:shell');
+  shell.openItem(views.execution.locationForRun(runLink));
+  assert.equal(address.searchParams.get('run'), runLink.runId);
+  assert.equal(address.searchParams.get('fromPlan'), runLink.planId);
+  assert.equal(address.searchParams.has('task'), false);
+  storage.clear();
+  ({ shell } = mountShell({ views }));
+  assert.equal(shell.getStats().location.item, 'execution:coverage');
+  shell.openItem(views.execution.locationForTask(executionLink));
+  assert.equal(address.searchParams.get('attempt'), 'attempt:2');
+  assert.equal(address.searchParams.get('nativeProject'), 'project:native');
+  assert.equal(address.searchParams.has('plan'), false);
+
+  storage.clear();
+  ({ shell } = mountShell({ views }));
+  assert.equal(shell.getStats().location.item, id);
+  browser.back();
+  assert.equal(shell.getStats().location.item, 'execution:coverage');
+  browser.back();
+  assert.equal(shell.getStats().location.item, 'plan:plan:shell');
+  browser.forward();
+  assert.equal(shell.getStats().location.item, 'execution:coverage');
+  browser.forward();
+  assert.equal(shell.getStats().location.item, id);
+  assert.deepEqual(opened, [runLink, runLink, executionLink, executionLink, runLink, runLink, executionLink]);
+
+  address.searchParams.set('run', 'run:different');
+  ({ shell } = mountShell({ views }));
+  assert.deepEqual(shell.getStats().location, { destination: 'execution', item: null });
+  assert.equal(address.searchParams.has('task'), false);
+});
+
+test('browser Back respects dirty editor Keep editing and Discard', async t => {
+  storage.clear();
+  const { browser, address } = browserNavigation(t);
+  const guarded = stubGuardedView();
+  const { shell } = mountShell({ views: { ...stubViews().views, project: guarded } });
+  shell.selectDestination('plans');
+  shell.selectDestination('project');
+  guarded.draft();
+  browser.back();
+  assert.equal(guarded.asked(), 1);
+  assert.equal(shell.getStats().activeDestination, 'project');
+  guarded.settle(false);
+  await settle();
+  assert.equal(address.searchParams.get('view'), 'project');
+  assert.equal(shell.getStats().activeDestination, 'project');
+  assert.equal(guarded.isDirty(), true);
+  browser.back();
+  guarded.settle(true);
+  await settle();
+  assert.equal(shell.getStats().activeDestination, 'plans');
+  browser.forward();
+  assert.equal(shell.getStats().activeDestination, 'project');
+});
+
+
+test('decision URLs retain browser Back/Forward and exact reload selection', t => {
+  storage.clear();
+  const linkedProject = { ...project, repository_key: `repo:${'a'.repeat(64)}` };
+  const hash = '#decision?' + new URLSearchParams({ project: linkedProject.project_id,
+    repository: linkedProject.repository_key, plan: 'plan:shell', item: 'decision:first', revision: '1' });
+  const { browser, address } = browserNavigation(t, `http://localhost:4321/${hash}`);
+  const { views } = stubViews();
+  const selected = [];
+  views.plans.open = (planId, options) => selected.push({ planId, decision: options?.decision });
+  const { shell } = mountShell({ views, bundle: overviewBundle(linkedProject) });
+  assert.equal(selected.at(-1).decision.decisionId, 'decision:first');
+  shell.selectDestination('evidence');
+  assert.equal(address.hash, '');
+  browser.back();
+  assert.equal(selected.at(-1).decision.decisionId, 'decision:first');
+  assert.equal(address.hash, hash);
+  browser.forward();
+  assert.equal(shell.getStats().activeDestination, 'evidence');
+  assert.equal(address.hash, '');
+});
+
+test('repeated browser Back while a dirty confirmation is pending preserves the first target', async t => {
+  storage.clear();
+  const { browser, address } = browserNavigation(t);
+  const guarded = stubGuardedView();
+  const { shell } = mountShell({ views: { ...stubViews().views, project: guarded } });
+  shell.selectDestination('plans');
+  shell.selectDestination('evidence');
+  shell.selectDestination('project');
+  guarded.draft();
+  browser.back();
+  browser.back();
+  assert.equal(guarded.asked(), 1);
+  guarded.settle(true);
+  await settle();
+  assert.equal(shell.getStats().activeDestination, 'evidence');
+  assert.equal(address.searchParams.get('view'), 'evidence');
+});
+
+
+test('Keep editing does not erase a decision link from the browser Back entry', async t => {
+  storage.clear();
+  const linkedProject = { ...project, repository_key: `repo:${'a'.repeat(64)}` };
+  const hash = '#decision?' + new URLSearchParams({ project: linkedProject.project_id,
+    repository: linkedProject.repository_key, plan: 'plan:shell', item: 'decision:first', revision: '1' });
+  const { browser, address } = browserNavigation(t, `http://localhost:4321/${hash}`);
+  const guarded = stubGuardedView();
+  const { shell } = mountShell({ views: { ...stubViews().views, project: guarded }, bundle: overviewBundle(linkedProject) });
+  shell.selectDestination('project');
+  guarded.draft();
+  browser.back();
+  guarded.settle(false);
+  await settle();
+  assert.equal(address.searchParams.get('view'), 'project');
+  browser.back();
+  guarded.settle(true);
+  await settle();
+  assert.equal(address.hash, hash, 'cancelled traversal must preserve the historical decision route');
+  assert.equal(shell.getStats().location.item, 'plan:plan:shell');
 });

@@ -37,6 +37,21 @@ function mutateJson(file, mutation) {
   fs.writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`);
 }
 
+for (const releaseRoot of [
+  '/Users/Admin/Library/Application Support/LazySeries/LazyBuddy/releases/v2.0.0',
+  "/Users/O'Brien/Library/Application Support/LazySeries/LazyBuddy/releases/v2.0.0",
+]) {
+  test(`marketplace handoff preserves the source argument: ${releaseRoot}`, () => {
+    const handoff = renderHandoff('codebuddy-marketplace', releaseRoot, '/project', { version: '2.0.0' });
+    const parsed = spawnSync('/bin/sh', ['-c',
+      `codebuddy() { printf '%s\\0' "$@"; }\n${handoff.next_action.command}`,
+    ], { encoding: 'utf8' });
+    assert.equal(parsed.status, 0, parsed.stderr);
+    assert.deepEqual(parsed.stdout.split('\0').slice(0, -1), ['plugin', 'marketplace', 'add', releaseRoot]);
+    assert.equal(handoff.host_mutation, 'none');
+  });
+}
+
 test('validates exact marketplace identities and byte-equivalent canonical payload inventories', (t) => {
   // Given: a release fixture copied from the checked-in marketplace package.
   const root = releaseFixture();
@@ -46,7 +61,7 @@ test('validates exact marketplace identities and byte-equivalent canonical paylo
   const result = validateMarketplaceRoutes(root);
 
   // Then: CodeBuddy and WorkBuddy retain distinct manifests over one canonical payload.
-  assert.equal(result.version, '1.4.1');
+  assert.equal(result.version, '2.0.0');
   assert.equal(result.codebuddy.plugin, 'lazybuddy@lazybuddy');
   assert.equal(result.workbuddy.plugin, 'lazybuddy');
   assert.deepEqual(result.codebuddy.payload_inventory, result.workbuddy.payload_inventory);
@@ -63,7 +78,7 @@ test('ignores generated Python caches while retaining strict payload validation'
   fs.writeFileSync(path.join(cache, 'server.cpython-312.pyc'), 'generated');
   fs.writeFileSync(path.join(mcp, 'stray.pyc'), 'generated');
 
-  assert.equal(validateMarketplaceRoutes(root).version, '1.4.1');
+  assert.equal(validateMarketplaceRoutes(root).version, '2.0.0');
   const sourcePaths = inventoryReleaseSource(root).map((entry) => entry.path);
   assert.equal(sourcePaths.some((entry) => entry.includes('__pycache__') || entry.endsWith('.pyc')), false);
   assert.equal(includeReleaseSource(root, cache), false);
@@ -111,7 +126,7 @@ test('refuses altered marketplace identity and host-manifest version independent
 
 test('treats fallback as generated recovery and conflicts with either marketplace plugin route', () => {
   // Given: both full-plugin routes and the manual recovery route.
-  const releaseRoot = '/durable/LazyBuddy/releases/v1.4.1-aaaaaaaaaaaa';
+  const releaseRoot = '/durable/LazyBuddy/releases/v2.0.0-aaaaaaaaaaaa';
   const projectRoot = '/project';
 
   // When: fallback metadata and both coexistence selections are evaluated.

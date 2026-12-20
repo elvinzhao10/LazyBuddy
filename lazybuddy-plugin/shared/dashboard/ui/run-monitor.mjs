@@ -54,6 +54,13 @@ export function createRunMonitor({ telemetry, onNavigate, state = {} }) {
   const heading = element('div', 'monitor-heading');
   heading.append(element('h2', '', 'Run monitor'), element('span', 'meta', telemetry?.run_id ?? 'No bound run'));
   root.append(heading);
+  const history = telemetry?.cost_history;
+  if (!telemetry?.run_id && !monitor?.available && !history?.records?.length) {
+    root.classList.remove('panel');
+    root.classList.add('run-monitor-empty');
+    if (onNavigate) root.append(button('Open Execution', () => onNavigate('execution')));
+    return root;
+  }
   const figures = element('div', 'monitor-figures');
   figures.append(element('span', '', `${number(telemetry?.usage?.total_tokens)} reported tokens`),
     button(`${number(telemetry?.problems_total)} problems`, () => onNavigate?.('execution')),
@@ -124,7 +131,6 @@ export function createRunMonitor({ telemetry, onNavigate, state = {} }) {
   search.addEventListener('input', renderTrace); kind.addEventListener('change', renderTrace); renderTrace();
   toolbar.append(search, kind); trace.append(toolbar, traceRows); root.append(trace);
   trace.append(element('p', 'meta', `${(monitor?.trace ?? []).filter(row => row.task_id).length}/${monitor?.trace.length ?? 0} shown resource events identify a task. Unlinked events cannot establish per-step configuration or tool use.`));
-  const history = telemetry?.cost_history;
   const efficiency = element('details', 'monitor-efficiency'); efficiency.append(element('summary', '', 'Efficiency across retained runs'));
   efficiency.querySelector('summary').setAttribute('aria-label', 'Efficiency across retained runs');
   const scope = element('select'); scope.setAttribute('aria-label', 'Efficiency measurement scope');

@@ -28,6 +28,18 @@ test('known advisory hook summaries remain readable, sanitized and unverified; u
     assert.throws(() => projectSnapshot({ ...input(), sources: [source([invalid], 'legacy')] }), /RUN_ID_MISMATCH/);
   }
 });
+
+test('native DeepSeek synthesized permission audit does not interrupt a bound run or grant authority', () => {
+  const timestamp = '2026-12-18T16:54:27.159Z';
+  const record = { event: 'permission_request', synthesized: 'dsh-pre-tool-use',
+    request_id: `dsh-synthetic-${timestamp}`, tool_name: 'bash', timestamp, degraded: true };
+  const snapshot = projectSnapshot({ ...input(), sources: [source([record], 'legacy')] });
+  assert.deepEqual(snapshot.observations.map(entry => [entry.event, entry.payload.degraded]), [['permission-request', true]]);
+  assert.ok(snapshot.tasks.every(task => task.verification !== 'verified'));
+  for (const invalid of [{ ...record, run_id: 'elsewhere' }, { ...record, degraded: false }, { ...record, approved: true }]) {
+    assert.throws(() => projectSnapshot({ ...input(), sources: [source([invalid], 'legacy')] }), /RUN_ID_MISMATCH/);
+  }
+});
 const attempt = (overrides = {}) => ({ id: 'a1', task_id: 'task-1', criterion_id: 'c1', criterion_version: 1,
   plan_revision: 1, consumed_plan_revision: null, worker_id: null, parent_task_id: null, source_revision: null,
   execution: 'finished', verification: 'verified', started_at: null, finished_at: null, evidence: [], ...overrides });
@@ -95,6 +107,26 @@ test('rotated sources and revision gaps require resync', () => {
   const value = input(); value.sources = [source([event('e1')])]; const old = projectSnapshot(value).cursor;
   value.previous_cursor = old; value.sources = [source([event('e2')])]; value.revision += 2;
   const codes = projectSnapshot(value).issues.map(item => item.code); assert.ok(codes.includes('SOURCE_ROTATED')); assert.ok(codes.includes('REVISION_GAP'));
+});
+test('cursor checks distinguish an unchanged prefix, appended history and rewritten history', () => {
+  const original = source([event('original')]);
+  const prior = projectSnapshot({ ...input(), sources: [original] }).cursor;
+  const appended = source([event('original'), event('appended')]);
+  const changed = source([event('rewritten')]);
+  const changedAndAppended = source([event('rewritten'), event('appended')]);
+  for (const [ledger, expected] of [
+    [original, []],
+    [appended, []],
+    [changed, ['SOURCE_ROTATED']],
+    [changedAndAppended, ['SOURCE_ROTATED']],
+    [{ ...original, generation: '2' }, ['SOURCE_ROTATED']],
+    [{ ...original, text: original.text + '{' }, ['INCOMPLETE_TAIL']],
+    [{ ...original, text: original.text + '{\n' }, ['CORRUPT_RECORD']],
+  ]) {
+    const snapshot = projectSnapshot({ ...input(), sources: [ledger], previous_cursor: prior });
+    assert.deepEqual(snapshot.issues.map(issue => issue.code), expected);
+    assert.equal(snapshot.freshness, expected.length ? 'resync_required' : 'snapshot');
+  }
 });
 test('same revision changed state is detected', () => {
   // Given: state altered without a commit. When: reconciling cursor. Then: stale state is explicit.

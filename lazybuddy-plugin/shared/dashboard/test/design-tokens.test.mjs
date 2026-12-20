@@ -142,10 +142,10 @@ function assertAA(foreground, background, label, minimum = 4.5) {
    without drifting per-view colors. */
 
 const frozenLight = {
-  '--canvas': '#eef1f6', '--surface': '#ffffff', '--raised': '#ffffff', '--hover': '#f2f4f9',
-  '--selected': '#e2e8f4', '--text': '#1e2430', '--muted': '#59637a', '--border': '#c6cdda',
-  '--focus': '#225bb5', '--control-edge': '#59616e', '--primary-hover': '#424852', '--pressed-opacity': '.75',
-  '--neutral-ink': '#424852', '--neutral-fill': '#eceff5', '--active-ink': '#184a96', '--active-fill': '#e9f0ff',
+  '--canvas': '#f4f4f2', '--surface': '#ffffff', '--raised': '#ffffff', '--hover': '#f5f5f3',
+  '--selected': '#eae9e6', '--text': '#262625', '--muted': '#656562', '--border': '#cfceca',
+  '--focus': '#225bb5', '--control-edge': '#777773', '--primary-hover': '#41413e', '--pressed-opacity': '.75',
+  '--neutral-ink': '#41413e', '--neutral-fill': '#f0f0ee', '--active-ink': '#184a96', '--active-fill': '#e9f0ff',
   '--verified-ink': '#16613b', '--verified-fill': '#e4f4e9', '--attention-ink': '#795000', '--attention-fill': '#fff2cf',
   '--failed-ink': '#a02a35', '--failed-fill': '#ffecef', '--stale-ink': '#68409b', '--stale-fill': '#f3eaff',
   '--shadow': '0 16px 48px #10131a29, 0 4px 12px #10131a14', '--backdrop': '#10131a66',
@@ -162,10 +162,10 @@ const frozenLight = {
   '--fast': '120ms', '--ease': 'ease-out',
 };
 const frozenDark = {
-  '--canvas': '#0f1115', '--surface': '#171b22', '--raised': '#1e242e', '--hover': '#212734',
-  '--selected': '#2a3240', '--text': '#f2f4f9', '--muted': '#a7b0bf', '--border': '#363e4c',
-  '--focus': '#8ea8ff', '--control-edge': '#8f9aa9', '--primary-hover': '#d6dbe4',
-  '--neutral-ink': '#d6dbe4', '--neutral-fill': '#212631', '--active-ink': '#9fb9ff', '--active-fill': '#1f2c46',
+  '--canvas': '#151616', '--surface': '#1c1d1e', '--raised': '#242526', '--hover': '#282a2b',
+  '--selected': '#303233', '--text': '#efefed', '--muted': '#a9aaac', '--border': '#3b3c3d',
+  '--focus': '#8ea8ff', '--control-edge': '#929495', '--primary-hover': '#d4d5d6',
+  '--neutral-ink': '#d4d5d6', '--neutral-fill': '#2b2c2d', '--active-ink': '#9fb9ff', '--active-fill': '#1f2c46',
   '--verified-ink': '#9fe0b8', '--verified-fill': '#1d3629', '--attention-ink': '#f2d28a', '--attention-fill': '#3a301c',
   '--failed-ink': '#ffb3bc', '--failed-fill': '#432530', '--stale-ink': '#d5b8ff', '--stale-fill': '#33284a',
   '--shadow': '0 16px 48px #000000cc, 0 4px 12px #000000a3',

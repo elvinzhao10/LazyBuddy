@@ -98,7 +98,10 @@ def map_adaptive_decision_to_surfaces(decision: dict) -> dict:
     authority_matrix = contract.get("authority_matrix", {})
     mode_config = MODE_SURFACES[decision["mode"]]
     return {
-        "workflow_surfaces": list(mode_config["workflows"]),
+        "workflow_surfaces": [
+            workflow for workflow in mode_config["workflows"]
+            if workflow != "lazy-reviewer" or decision.get("verification_level") != "standard"
+        ],
         "responsibility_owners": dict(authority_matrix),
         "verification_surface": VERIFICATION_SURFACE,
         "status_surface": STATUS_SURFACE,

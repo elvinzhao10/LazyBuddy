@@ -356,6 +356,31 @@ def run(arguments: argparse.Namespace) -> int:
     return 0
 
 
+def export_dashboard_connector(project_dir: str) -> int:
+    """Print an explicitly bound local connector without editing host settings."""
+    project_root = absolute_path(project_dir, "project directory")
+    if not project_root.is_dir():
+        raise ProfileError("project directory is unavailable")
+    plugin_root = Path(__file__).resolve().parent.parent
+    node = shutil.which("node")
+    if not node or sys.version_info < (3, 10):
+        raise ProfileError("dashboard export requires Node on PATH and Python 3.10 or newer")
+    server = {
+        "type": "stdio",
+        "command": "bash",
+        "args": [str(plugin_root / "mcp/status-dashboard/server.sh"), "--dashboard-only"],
+        "defer_loading": False,
+        "env": {
+            "CWD": str(project_root),
+            "CODEBUDDY_PLUGIN_ROOT": str(plugin_root),
+            "LAZYBUDDY_DASHBOARD_NODE": str(Path(node).resolve()),
+            "LAZYBUDDY_PYTHON": str(Path(sys.executable).resolve()),
+        },
+    }
+    print(json.dumps({"mcpServers": {"lazybuddy-dashboard": server}}, indent=2))
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--mode")
@@ -364,10 +389,15 @@ def main() -> int:
     parser.add_argument("--request-server")
     parser.add_argument("--detect-lsp", action="store_true")
     parser.add_argument("--validate-commands", action="store_true")
+    parser.add_argument("--dashboard-only", action="store_true")
     try:
         args = parser.parse_args()
         if args.validate_commands:
             return run_validate_commands()
+        if args.dashboard_only:
+            if not args.project_dir or args.mode or args.plugin_data or args.request_server or args.detect_lsp:
+                raise ProfileError("--dashboard-only requires --project-dir and takes no profile options")
+            return export_dashboard_connector(args.project_dir)
         if not args.mode or not args.project_dir or not args.plugin_data:
             print("missing required args: --mode, --project-dir, --plugin-data", file=sys.stderr)
             return 2

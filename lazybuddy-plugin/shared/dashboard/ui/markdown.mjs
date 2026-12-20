@@ -68,17 +68,19 @@ export function parseMarkdown(markdown) {
       const marker = fence[1];
       const language = fence[2].trim().split(/\s+/, 1)[0].toLowerCase();
       const content = [];
+      let closed = false;
       index += 1;
       while (index < lines.length) {
         const close = lines[index].match(FENCE);
         if (close && close[1][0] === marker[0] && close[1].length >= marker.length && !close[2].trim()) {
+          closed = true;
           index += 1;
           break;
         }
         content.push(lines[index]);
         index += 1;
       }
-      blocks.push({ kind: 'code', language, text: content.join('\n'), line: startLine });
+      blocks.push({ kind: 'code', language, text: content.join('\n'), line: startLine, closed });
       continue;
     }
 
@@ -304,16 +306,47 @@ function renderList(block) {
   return root;
 }
 
+export function renderMarkdownTable({ headers, rows, alignments }, label = 'Scrollable table') {
+  const scroll = document.createElement('div');
+  scroll.className = 'markdown-table-scroll';
+  scroll.tabIndex = 0;
+  scroll.setAttribute('role', 'region');
+  scroll.setAttribute('aria-label', label);
+  const table = document.createElement('table');
+  const head = document.createElement('thead');
+  const body = document.createElement('tbody');
+  function appendRow(section, tag, values) {
+    const row = document.createElement('tr');
+    headers.forEach((_, index) => {
+      const cell = document.createElement(tag);
+      if (tag === 'th') cell.setAttribute('scope', 'col');
+      if (alignments[index]) cell.dataset.align = alignments[index];
+      appendInline(cell, values[index] ?? '');
+      row.append(cell);
+    });
+    section.append(row);
+  }
+  appendRow(head, 'th', headers);
+  for (const row of rows) appendRow(body, 'td', row);
+  table.append(head, body);
+  scroll.append(table);
+  return scroll;
+}
+
 /** Render parsed Markdown as a safe DOM article and return its outline. */
-export function renderMarkdown(markdown, { mermaidRenderer = null, headingOffset = 0 } = {}) {
+export function renderMarkdown(markdown, { mermaidRenderer = null, headingOffset = 0, contextTitle = '' } = {}) {
   if (!Number.isInteger(headingOffset) || headingOffset < 0 || headingOffset > 5) throw new TypeError('Invalid heading offset');
   const parsed = parseMarkdown(markdown);
+  const lead = parsed.blocks[0];
+  const offset = contextTitle && lead?.kind === 'heading' && lead.level === 1 && lead.text === contextTitle
+    ? Math.max(0, headingOffset - 1)
+    : headingOffset;
   const article = document.createElement('article');
   article.className = 'markdown-document';
   for (const block of parsed.blocks) {
     let node;
     if (block.kind === 'heading') {
-      node = document.createElement(`h${Math.min(6, block.level + headingOffset)}`); node.id = block.id; appendInline(node, block.text);
+      node = document.createElement(`h${Math.min(6, block.level + offset)}`); node.id = block.id; appendInline(node, block.text);
     } else if (block.kind === 'paragraph') {
       node = document.createElement('p'); appendInline(node, block.text);
     } else if (block.kind === 'quote') {
@@ -321,19 +354,7 @@ export function renderMarkdown(markdown, { mermaidRenderer = null, headingOffset
     } else if (block.kind === 'list') {
       node = renderList(block);
     } else if (block.kind === 'table') {
-      node = document.createElement('div'); node.className = 'markdown-table-scroll'; node.tabIndex = 0;
-      node.setAttribute('role', 'region'); node.setAttribute('aria-label', 'Scrollable table');
-      const table = document.createElement('table');
-      const head = document.createElement('thead'); const headRow = document.createElement('tr');
-      block.headers.forEach((text, cellIndex) => { const cell = document.createElement('th'); cell.setAttribute('scope', 'col'); if (block.alignments[cellIndex]) cell.dataset.align = block.alignments[cellIndex]; appendInline(cell, text); headRow.append(cell); });
-      head.append(headRow); table.append(head);
-      const body = document.createElement('tbody');
-      for (const row of block.rows) {
-        const tableRow = document.createElement('tr');
-        block.headers.forEach((_, cellIndex) => { const cell = document.createElement('td'); if (block.alignments[cellIndex]) cell.dataset.align = block.alignments[cellIndex]; appendInline(cell, row[cellIndex] ?? ''); tableRow.append(cell); });
-        body.append(tableRow);
-      }
-      table.append(body); node.append(table);
+      node = renderMarkdownTable(block);
     } else if (block.kind === 'code') {
       node = codeBlock(block, mermaidRenderer);
     }

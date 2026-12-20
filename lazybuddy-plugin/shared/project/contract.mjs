@@ -228,9 +228,9 @@ const reconciliation = (value, path) => {
   return value;
 };
 const artifactRecord = (value, path) => object(value, {
-  id, type: choice(ARTIFACT_TYPES), producer: text, path: assertRelativeSourcePath,
+  id, type: choice(ARTIFACT_TYPES), producer: text, path: assertRelativeSourcePath, plan_id: id,
   sha256: nullable(hash), registered_by: text, registered_at: timestamp,
-}, ['sha256'], path);
+}, ['sha256', 'plan_id'], path);
 const requestRecord = (value, path) => object(value, {
   id, kind: choice(REQUEST_KINDS), plan_id: id, run_id: nullable(id), note: nullable(text),
   state: literal('recorded'), delivery: literal('unobserved'), requested_by: text, requested_at: timestamp,
@@ -298,14 +298,139 @@ const innerChange = (value, path) => {
   payloads[value.operation](value.payload, `${path}.payload`);
   return value;
 };
-// AST-level edit units. Each names its target through a stable anchor plus a
-// checklist position; no edit may address bytes inside a fenced example.
+const widgetText = (value, path) => {
+  string(2000)(value, path);
+  if (!value.trim()) fail('INVALID_VALUE', `${path} must contain text`);
+};
+const widgetCell = (value, path) => {
+  if (typeof value !== 'string' || value.length > 2000 || value.includes('\0')) fail('INVALID_VALUE', `${path} must be bounded text`);
+};
+const widgetDate = (value, path) => {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) ||
+      !Number.isFinite(Date.parse(value)) || !new Date(value).toISOString().startsWith(value)) {
+    fail('INVALID_VALUE', `${path} must be a calendar date`);
+  }
+};
+const workflowSteps = (steps, path) => {
+  array((step, at) => object(step, { id, label: widgetText, task_id: id, depends_on: array(id, 11), note: widgetText },
+    ['task_id', 'depends_on', 'note'], at), 12)(steps, path);
+  const byId = new Map(steps.map(step => [step.id, step]));
+  if (!steps.length || byId.size !== steps.length) fail('INVALID_VALUE', `${path} needs 1–12 steps with unique IDs`);
+  const visiting = new Set();
+  const visited = new Set();
+  function visit(step) {
+    if (visited.has(step.id)) return;
+    if (visiting.has(step.id)) fail('INVALID_VALUE', `${path} contains a cycle at ${step.id}`);
+    visiting.add(step.id);
+    const dependencies = step.depends_on ?? [];
+    if (new Set(dependencies).size !== dependencies.length) fail('INVALID_VALUE', `${path} repeats a prerequisite for ${step.id}`);
+    for (const dependency of dependencies) {
+      if (!byId.has(dependency)) fail('INVALID_VALUE', `${path} references unknown step ${dependency}`);
+      visit(byId.get(dependency));
+    }
+    visiting.delete(step.id);
+    visited.add(step.id);
+  }
+  steps.forEach(visit);
+};
+const planWidgetSpec = (spec, path) => {
+  const type = spec && typeof spec === 'object' && Object.getOwnPropertyDescriptor(spec, 'type');
+  if (!type || !Object.hasOwn(type, 'value')) fail('INVALID_VALUE', `${path} needs a widget object`);
+  const common = { type: choice(['note', 'html', 'checklist', 'table', 'milestones', 'board', 'decision', 'workflow', 'evidence', 'metrics', 'trend']), title: widgetText };
+  if (spec?.type === 'note') object(spec, { ...common, text: widgetText }, [], path);
+  else if (spec?.type === 'metrics' || spec?.type === 'trend') {
+    const measure = (value, at) => {
+      if (typeof value !== 'number' || !Number.isFinite(value) || Math.abs(value) > 1e15) {
+        fail('INVALID_VALUE', `${at} needs a finite number with absolute value up to 10^15`);
+      }
+    };
+    if (spec.type === 'metrics') {
+      object(spec, { ...common, items: array((item, at) => object(item, {
+        label: widgetText, value: measure, unit: widgetText, context: widgetText,
+      }, ['unit', 'context'], at), 6) }, [], path);
+      if (!spec.items.length) fail('INVALID_VALUE', `${path} needs at least one metric`);
+    } else {
+      object(spec, { ...common, unit: widgetText, labels: array(widgetText, 24),
+        series: array((series, at) => object(series, { label: widgetText, values: array(measure, 24) }, [], at), 4),
+      }, [], path);
+      if (spec.labels.length < 2 || new Set(spec.labels).size !== spec.labels.length || !spec.series.length
+        || new Set(spec.series.map(series => series.label)).size !== spec.series.length
+        || spec.series.some(series => series.values.length !== spec.labels.length)) {
+        fail('INVALID_VALUE', `${path} needs unique period and series labels, one unit and matching values`);
+      }
+    }
+  }
+  else if (spec?.type === 'evidence') {
+    object(spec, { ...common, items: array((item, at) => object(item, {
+      label: widgetText, artifact_id: id,
+    }, [], at), 12) }, [], path);
+    if (!spec.items.length) fail('INVALID_VALUE', `${path}.items must not be empty`);
+  }
+  else if (spec?.type === 'workflow') object(spec, { ...common, steps: workflowSteps }, [], path);
+  else if (spec?.type === 'decision') {
+    object(spec, { ...common, choices: array((item, at) => object(item, {
+      label: widgetText, tradeoff: widgetText,
+    }, ['tradeoff'], at), 6), selected: integer, rationale: widgetText }, ['selected', 'rationale'], path);
+    if (spec.choices.length < 2 || (spec.selected !== undefined && spec.selected >= spec.choices.length)) {
+      fail('INVALID_VALUE', `${path} needs at least two choices and a valid selection`);
+    }
+  }
+  else if (spec?.type === 'html') {
+    object(spec, { ...common, html: string(16000) }, [], path);
+    if (!spec.html.trim()) fail('INVALID_VALUE', `${path}.html must contain text`);
+  }
+  else if (spec?.type === 'board') {
+    object(spec, { ...common, items: array((item, at) => object(item, {
+      text: widgetText, status: choice(['planned', 'in_progress', 'blocked', 'done']), owner: widgetText,
+    }, ['owner'], at), 50) }, [], path);
+    if (!spec.items.length) fail('INVALID_VALUE', `${path}.items must not be empty`);
+  }
+  else if (spec?.type === 'checklist' || spec?.type === 'milestones') {
+    const fields = spec.type === 'checklist' ? { text: widgetText, checked: boolean } : { text: widgetText, date: widgetDate };
+    object(spec, { ...common, items: array((item, at) => object(item, fields,
+      spec.type === 'milestones' ? ['date'] : [], at), 50) }, [], path);
+    if (!spec.items.length) fail('INVALID_VALUE', `${path}.items must not be empty`);
+  } else if (spec?.type === 'table') {
+    object(spec, { ...common, columns: array(widgetText, 8), rows: array(array(widgetCell, 8), 50) }, [], path);
+    if (!spec.columns.length || spec.rows.some(row => row.length !== spec.columns.length)) {
+      fail('INVALID_VALUE', `${path} must have columns and matching row widths`);
+    }
+  } else fail('INVALID_VALUE', `${path} has an unsupported widget type`);
+};
+const planWidgetText = (value, path) => {
+  let spec;
+  try { spec = JSON.parse(value); } catch { fail('INVALID_VALUE', `${path} must be JSON`); }
+  planWidgetSpec(spec, path);
+};
+const structuredWidget = (spec, path) => {
+  planWidgetSpec(spec, path);
+  string(65536)(JSON.stringify(spec), path);
+};
+// AST-level edit units. Fenced examples are never addressable; widget edits
+// require a live hash and either a closed widget target or a section boundary.
 const sourceEditOperation = (value, path) => {
-  object(value, { kind: choice(['set_task_state', 'set_task_text', 'rename_heading', 'move_section']),
-    anchor_id: id, item: integer, state: choice(['checked', 'unchecked']), text: string(65536),
-    title: string(1024), before_anchor_id: nullable(id) },
-  ['item', 'state', 'text', 'title', 'before_anchor_id'], path);
+  object(value, { kind: choice(['set_task_state', 'set_task_text', 'rename_heading', 'move_section', 'set_plan_widget', 'insert_plan_widget']),
+    anchor_id: id, item: integer, state: choice(['checked', 'unchecked']), text: string(65536), widget: structuredWidget,
+    title: string(1024), before_anchor_id: nullable(id), line: integer },
+  ['anchor_id', 'item', 'state', 'text', 'widget', 'title', 'before_anchor_id', 'line'], path);
   const present = key => Object.hasOwn(value, key);
+  if (!present('anchor_id') && !present('widget')) fail('MISSING_FIELD', `${path}.anchor_id is required`);
+  if (value.kind === 'insert_plan_widget') {
+    if (present('text') === present('widget') || ['line', 'item', 'state', 'title', 'before_anchor_id'].some(present)) {
+      fail('INVALID_VALUE', `${path} insert_plan_widget needs either text or widget`);
+    }
+    if (present('text')) planWidgetText(value.text, `${path}.text`);
+    return value;
+  }
+  if (value.kind === 'set_plan_widget') {
+    if ((!present('line') && !present('widget')) || present('text') === present('widget') || present('item') || present('state') || present('title') || present('before_anchor_id')) {
+      fail('INVALID_VALUE', `${path} set_plan_widget needs a widget or a line with text`);
+    }
+    if (present('text')) planWidgetText(value.text, `${path}.text`);
+    return value;
+  }
+  if (present('line')) fail('INVALID_VALUE', `${path}.line is only valid for set_plan_widget`);
+  if (present('widget')) fail('INVALID_VALUE', `${path}.widget is only valid for widget edits`);
   if (value.kind === 'set_task_state') {
     if (!present('item') || !present('state') || present('text') || present('title') || present('before_anchor_id')) {
       fail('INVALID_VALUE', `${path} set_task_state needs item and state only`);
@@ -325,10 +450,14 @@ const sourceEditOperation = (value, path) => {
   }
   return value;
 };
-const sourceEditPayload = (value, path) => object(value, {
-  authority: text, source_id: id, expected_sha256: hash, expected_source_revision: positive,
-  edits: array(sourceEditOperation, 256),
-}, [], path);
+const sourceEditPayload = (value, path) => {
+  object(value, { authority: text, source_id: id, expected_sha256: hash, expected_source_revision: positive,
+    edits: array(sourceEditOperation, 256) }, [], path);
+  if (value.edits.length !== 1 && value.edits.some(edit => ['set_plan_widget', 'insert_plan_widget'].includes(edit.kind))) {
+    fail('INVALID_VALUE', `${path} widget editing must be the only edit`);
+  }
+  return value;
+};
 const payloads = {
   register_source: (value, path) => object(value, { id, path: assertRelativeSourcePath, role: choice(SOURCE_ROLES) }, [], path),
   record_baseline_items: (value, path) => object(value, { items: array(itemInput, 1000) }, [], path),
@@ -355,8 +484,8 @@ const payloads = {
   'run.request': (value, path) => object(value, { id, plan_id: id, note: text }, ['note'], path),
   'run.cancel.request': (value, path) => object(value, { id, plan_id: id, run_id: id, note: text }, ['note'], path),
   'artifact.register': (value, path) => object(value, {
-    id, type: choice(ARTIFACT_TYPES), producer: text, path: assertRelativeSourcePath, sha256: hash,
-  }, ['sha256'], path),
+    id, type: choice(ARTIFACT_TYPES), producer: text, path: assertRelativeSourcePath, sha256: hash, plan_id: id,
+  }, ['sha256', 'plan_id'], path),
   // One authorized acceptance: a journaled transaction that applies the source
   // edit, re-records the affected baseline records against the amended content,
   // and carries linked non-historical plan references forward coherently. The
@@ -367,7 +496,10 @@ const payloads = {
     source: (value, path) => object(value, {
       source_id: id, expected_sha256: hash, expected_source_revision: positive,
     }, [], path),
-    edits: array(sourceEditOperation, 256),
+    edits: array((edit, at) => {
+      sourceEditOperation(edit, at);
+      if (['set_plan_widget', 'insert_plan_widget'].includes(edit.kind)) fail('INVALID_VALUE', `${at} widget editing requires source.edit`);
+    }, 256),
     items: array(itemInput, 1000),
     plan_updates: array(planReferenceUpdate, 256),
     proposal_id: nullable(id),
@@ -444,6 +576,9 @@ export function assertProjectState(value) {
   const observationIds = unique(value.observations ?? [], entry => entry.id, 'observations');
   const artifactIds = unique(value.artifacts ?? [], entry => entry.id, 'artifacts');
   unique(value.artifacts ?? [], entry => entry.path, 'artifact paths');
+  for (const entry of value.artifacts ?? []) {
+    if (entry.plan_id !== undefined && !planIds.has(entry.plan_id)) fail('UNKNOWN_PLAN', 'An artifact references an unknown plan');
+  }
   unique(value.requests ?? [], entry => entry.id, 'requests');
   const collections = [['sources', sourceIds], ['items', itemIds], ['plans', planIds], ['proposals', proposalIds],
     ['architecture', architectureIds], ['research', unique(value.research ?? [], entry => entry.id, 'research')],

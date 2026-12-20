@@ -52,8 +52,7 @@
 .criterion-card,.attempt-card { padding: var(--space-2); border: var(--line) solid var(--border); border-radius: var(--radius-md); box-shadow: var(--elevation-1); }
 
 @container (max-width: 44rem) {
-  .graph-viewport { display: none; }
-  .task-list[hidden] { display: grid; }
+  .work-body { --work-compact: 1; }
   .view-switcher, .lb-segmented { display: none; }
   .now-line,.attention-list li { grid-template-columns: minmax(0,1fr); }
 }

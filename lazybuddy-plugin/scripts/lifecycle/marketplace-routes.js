@@ -16,6 +16,8 @@ const PAYLOAD_COMPONENTS = Object.freeze({
 });
 const CODEBUDDY_USER_CONFIG = Object.freeze({
   mcp_mode: Object.freeze({
+    type: 'string',
+    title: 'MCP mode',
     description: 'MCP profile: direct, assisted, planned, orchestrated, or long-horizon.',
     sensitive: false,
   }),

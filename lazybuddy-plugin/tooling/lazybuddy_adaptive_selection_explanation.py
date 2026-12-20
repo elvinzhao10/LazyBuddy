@@ -84,7 +84,11 @@ def decision_reasons(
         else:
             reasons = [
                 "Independent workstreams require orchestration.",
-                "Implementation and review have distinct owners.",
+                (
+                    "Standard verification checks the outputs and their integration."
+                    if policy.verification_level == "standard"
+                    else "Implementation and review have distinct owners."
+                ),
             ]
     else:
         reasons = [
@@ -154,6 +158,11 @@ def not_selected(
         reasons = [
             "No separate documentation capability is necessary for the bounded release metadata edits.",
             "Publication mutation is explicitly excluded from the request.",
+        ]
+    elif policy.mode == "orchestrated":
+        reasons = [
+            "No durable continuation is required for this coordinated task.",
+            "Independent review follows risk or an explicit workflow, not output count.",
         ]
     else:
         reasons = [
@@ -246,6 +255,13 @@ def user_explanation(
             "Independent release review and artifact verification are required.",
             "Publishing and account mutation are not selected.",
             "Release preparation is orchestrated with independent evidence.",
+        )
+    elif policy.mode == "orchestrated":
+        values = (
+            "No approval action class is selected.",
+            f"{policy.verification_level.title()} verification checks the outputs and integration.",
+            "Durable continuation is unnecessary for this coordinated task.",
+            "Orchestration assigns independent outputs to their owners.",
         )
     else:
         values = (

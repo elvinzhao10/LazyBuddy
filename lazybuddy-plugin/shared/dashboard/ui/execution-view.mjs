@@ -12,7 +12,7 @@
 import { assignSublanes, button, createDockPanel, element, emptyState, segmentedControl, statusChip } from './components.mjs';
 import { createGraphViewportController } from './graph-viewport.mjs';
 import { listModel, measureNodeCard, presentationModel, layoutProjectGraph, SpikePresentationError } from './project-presentation.mjs';
-import { intervalGeometry, timelineAxis } from './timeline-model.mjs';
+import { advanceTimelineModel, intervalGeometry, timelineAxis } from './timeline-model.mjs';
 
 const LEVEL_NAMES = { plan: 'Plan', batch: 'Batch', task: 'Task' };
 const EDGE_LEGEND = [
@@ -59,7 +59,7 @@ export function nodeGlanceState(node) {
   const verification = node?.verification?.state;
   if (execution === 'active') return 'active';
   if (execution === 'attention') return 'attention';
-  if (execution === 'failed') return 'failed';
+  if (execution === 'failed' || verification === 'failed') return 'failed';
   if (execution === 'stale' || verification === 'stale') return 'stale';
   if (verification === 'attention') return 'attention';
   if (verification === 'verified') return 'verified';
@@ -131,7 +131,7 @@ function nodeCard(node, state) {
   return card;
 }
 
-function listRow(row, state) {
+function listRow(row, state, compact = false) {
   const item = element('li', `execution-row kind-${row.kind}`);
   item.dataset.nodeId = row.id;
   item.dataset.state = nodeGlanceState(row);
@@ -144,7 +144,7 @@ function listRow(row, state) {
   const chips = element('span', 'cluster');
   chips.append(statusChip(row.execution), statusChip(row.verification));
   if (row.collapsedGroup) appendBadges(chips, state.childrenOf?.(row.id) ?? []);
-  item.append(control, chips, element('span', 'meta execution-summary', `${row.summary} · ${row.meta ?? ''}`));
+  item.append(control, chips, element('span', 'meta execution-summary', compact ? row.summary : `${row.summary} · ${row.meta ?? ''}`));
   if (row.expandable) {
     const toggle = button(row.collapsedGroup ? 'Expand group' : 'Collapse group', () => state.onToggle(row.id));
     toggle.className = 'execution-toggle';
@@ -152,6 +152,45 @@ function listRow(row, state) {
     item.append(toggle);
   }
   return item;
+}
+
+function runCardBoard(rows, state, groups) {
+  const board = element('div', 'execution-list execution-board');
+  board.setAttribute('aria-label', 'Task board');
+  const byTask = new Map(rows.map(row => [row.id, row]));
+  const classified = new Set();
+  const details = new Map(groups.flatMap(group => group.tasks.filter(task => task.detail).map(task => [task.id, task.detail])));
+  const lanes = groups.map(group => {
+    const tasks = group.tasks.map(task => byTask.get(task.id)).filter(Boolean);
+    for (const task of tasks) classified.add(task.id);
+    return { id: group.id, label: group.id === 'available' ? 'Ready' : group.label, tasks };
+  });
+  const remaining = rows.filter(row => !classified.has(row.id));
+  lanes.push(
+    { id: 'finished', label: 'Finished', tasks: remaining.filter(row => row.execution.label === 'Finished') },
+    { id: 'waiting', label: 'Not started', tasks: remaining.filter(row => row.execution.label === 'Not started') },
+    { id: 'other', label: 'Other', tasks: remaining.filter(row => !['Finished', 'Not started'].includes(row.execution.label)) },
+  );
+  for (const lane of lanes.filter(entry => entry.tasks.length)) {
+    const section = element('section', 'execution-board-lane');
+    section.dataset.taskGroup = lane.id;
+    const heading = element('h3', 'execution-board-label');
+    heading.append(element('span', '', lane.label), element('span', 'execution-board-count', String(lane.tasks.length)));
+    const tasks = element('ol', 'execution-board-cards');
+    for (const task of lane.tasks) {
+      const card = listRow(task, state, true);
+      if (lane.id === 'attention' && card.dataset.state === 'neutral') card.dataset.state = 'attention';
+      if (details.has(task.id)) {
+        const reason = element('p', 'execution-board-reason', details.get(task.id));
+        reason.title = details.get(task.id);
+        card.append(reason);
+      }
+      tasks.append(card);
+    }
+    section.append(heading, tasks);
+    board.append(section);
+  }
+  return board;
 }
 
 function edgePath(edge) {
@@ -207,6 +246,10 @@ function renderJoinStrip(document_, state) {
   return strip;
 }
 
+function overlapLabel(overlap) {
+  return `concurrent: ${overlap.a} and ${overlap.b} overlapped ${Math.round(overlap.ms)}ms ${overlap.laneA === overlap.laneB ? 'on the same reported worker lane' : 'on different reported worker lanes'}`;
+}
+
 function renderTimeline(model, state, presentation, document_) {
   const pane = element('section', 'panel execution-timeline-panel stack');
   pane.dataset.testid = 'execution-timeline';
@@ -219,6 +262,15 @@ function renderTimeline(model, state, presentation, document_) {
       detail: 'Attempts appear on this shared time axis once producer activity observations are recorded for this run.' }));
     return pane;
   }
+  const pairCount = model.overlapCount ?? model.overlaps.length;
+  const laneLabel = (presentation.laneLabel ?? 'agent').toLowerCase();
+  const summary = element('p', 'meta execution-timeline-summary',
+    `${model.lanes.length.toLocaleString()} ${laneLabel} lane${model.lanes.length === 1 ? '' : 's'} · ${model.peakConcurrency.toLocaleString()} concurrent attempt${model.peakConcurrency === 1 ? '' : 's'} at peak · ${pairCount.toLocaleString()} overlapping pair${pairCount === 1 ? '' : 's'}`);
+  head.append(summary);
+  const details = element('details', 'execution-timeline-details');
+  details.open = state.timelineDetailsOpen;
+  details.append(element('summary', '', 'Timing details'));
+  pane.append(details);
   const viewport = element('div', 'execution-timeline-viewport');
   viewport.tabIndex = 0;
   viewport.setAttribute('role', 'region');
@@ -242,6 +294,12 @@ function renderTimeline(model, state, presentation, document_) {
   viewport.append(axisRow);
   const laneList = element('ol', 'execution-lanes');
   const stackedLanes = [];
+  const intervalsByLane = new Map(model.lanes.map(lane => [lane.lane, []]));
+  const retriesByLane = new Map(model.lanes.map(lane => [lane.lane, []]));
+  for (const interval of model.intervals) {
+    if (INTERVAL_STATES.has(interval.state)) intervalsByLane.get(interval.lane)?.push(interval);
+  }
+  for (const chain of model.retryChains) retriesByLane.get(chain.lane)?.push(chain);
   for (const lane of model.lanes) {
     const item = element('li', 'execution-lane');
     item.dataset.agentId = lane.agentId;
@@ -251,7 +309,7 @@ function renderTimeline(model, state, presentation, document_) {
     const track = document.createElementNS(axisRow.namespaceURI, 'svg');
     track.classList.add('execution-track');
     track.setAttribute('width', '100%');
-    const laneIntervals = model.intervals.filter(entry => entry.lane === lane.lane && INTERVAL_STATES.has(entry.state));
+    const laneIntervals = intervalsByLane.get(lane.lane);
     const { byAttempt, rows } = sublanesFor(laneIntervals);
     if (rows > 1) stackedLanes.push({ agentId: lane.agentId, rows });
     track.dataset.sublanes = String(rows);
@@ -280,7 +338,7 @@ function renderTimeline(model, state, presentation, document_) {
       bar.setAttribute('focusable', 'true');
       bar.setAttribute('aria-label', `${interval.attemptId} · ${interval.state}${interval.open ? ' · open interval, no terminal record' : ''}`);
       bar.tabIndex = 0;
-      bar.addEventListener('click', () => state.onSelect(interval.attemptId));
+      bar.addEventListener('click', () => state.onAttemptSelect(interval));
       const title = document.createElementNS(track.namespaceURI, 'title');
       title.textContent = `${interval.attemptId} · ${interval.state}${interval.open ? ' · open interval, no terminal record' : ''}`;
       const body = element('div', 'execution-interval-body');
@@ -292,7 +350,7 @@ function renderTimeline(model, state, presentation, document_) {
     // Retry history stays inline on the lane: a dotted link from the start of
     // the resuming attempt back to the row of the attempt it resumes, so the
     // previous failure stays visible as part of the same story.
-    for (const chain of model.retryChains.filter(entry => entry.lane === lane.lane)) {
+    for (const chain of retriesByLane.get(lane.lane)) {
       const rowTo = byAttempt.get(chain.to);
       const rowFrom = byAttempt.get(chain.from);
       if (rowTo === undefined || rowFrom === undefined || rowTo === rowFrom) continue;
@@ -316,15 +374,16 @@ function renderTimeline(model, state, presentation, document_) {
   const joinStrip = renderJoinStrip(document_ ?? { nodes: [], edges: [] }, state);
   if (joinStrip) pane.append(joinStrip);
   const notes = element('ul', 'execution-notes');
-  notes.append(element('li', 'meta',
-    `${model.lanes.length} ${presentation.laneLabel ?? 'agent'} lane${model.lanes.length === 1 ? '' : 's'} · ${model.peakConcurrency} concurrent attempt${model.peakConcurrency === 1 ? '' : 's'} at peak · durations are ${presentation.durationLabel}`));
+  notes.append(element('li', 'meta', `Timing source · ${presentation.durationLabel}`));
   for (const stacked of stackedLanes) {
     notes.append(element('li', 'meta',
       `stacked: ${stacked.agentId} ran ${stacked.rows} attempts at overlapping times — the rows stack instead of painting over each other`));
   }
+  if (pairCount > model.overlaps.length) {
+    notes.append(element('li', 'meta', `Showing ${model.overlaps.length} of ${pairCount.toLocaleString()} overlapping pairs.`));
+  }
   for (const overlap of model.overlaps) {
-    notes.append(element('li', 'meta',
-      `concurrent: ${overlap.a} and ${overlap.b} overlapped ${Math.round(overlap.ms)}ms ${overlap.laneA === overlap.laneB ? 'on the same reported worker lane' : 'on different reported worker lanes'}`));
+    notes.append(element('li', 'meta execution-overlap-example', overlapLabel(overlap)));
   }
   for (const chain of model.retryChains) {
     notes.append(element('li', 'meta',
@@ -335,7 +394,8 @@ function renderTimeline(model, state, presentation, document_) {
     notes.append(element('li', 'meta',
       `stale: ${interval.attemptId} has no terminal record; it renders stale up to the observation time, never running`));
   }
-  pane.append(notes);
+  notes.tabIndex = 0;
+  details.append(notes);
   return pane;
 }
 
@@ -344,10 +404,12 @@ function renderGraph(document_, state, viewport, presentation) {
   const layout = layoutProjectGraph(model);
   const wrap = element('div', 'execution-graph-wrap');
   const head = element('header', 'stack');
-  head.append(element('h3', 'execution-graph-heading', presentation.graphLabel), element('p', 'meta', presentation.graphDescription));
+  head.append(element('h3', 'execution-graph-heading', presentation.graphLabel));
+  if (!document_.activeTaskGroups) head.append(element('p', 'meta', presentation.graphDescription));
   const region = element('div', 'execution-graph-viewport');
   region.tabIndex = 0;
   region.setAttribute('aria-label', presentation.graphLabel);
+  if (document_.activeTaskGroups) region.setAttribute('aria-description', presentation.graphDescription);
   region.dataset.testid = 'execution-dag';
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.classList.add('execution-graph');
@@ -393,7 +455,8 @@ function renderGraph(document_, state, viewport, presentation) {
 // renderGraph's post-bind pass.
 const fittedViewports = new WeakSet();
 
-export function createExecutionView({ document: initialDocument, timeline: initialTimeline, mode = 'graph', callbacks = {} }) {
+export function createExecutionView({ document: initialDocument, timeline: initialTimeline, mode = 'graph',
+  openTaskGroups = [], openTimelineDetails = false, headerAction, callbacks = {} }) {
   let currentDocument = structuredClone(initialDocument);
   let currentTimeline = structuredClone(initialTimeline);
   let collapsed = new Set(currentDocument.nodes.filter(node => node.collapsed).map(node => node.id));
@@ -423,6 +486,8 @@ export function createExecutionView({ document: initialDocument, timeline: initi
     onChange: event => callbacks.onViewportChange?.(event),
   });
   let timelineScroll = { scrollLeft: 0, scrollTop: 0 };
+  let timelineDetailsOpen = openTimelineDetails;
+  let timelineDetailsScroll = 0;
   let modeControl = null;
   let dockPanel = null;
   let dockNodeId = null;
@@ -437,24 +502,98 @@ export function createExecutionView({ document: initialDocument, timeline: initi
     return nodeById(id)?.children ?? [];
   }
 
+  function renderActiveTasks(groups, openGroups) {
+    const region = element('div', 'execution-active-tasks stack');
+    region.setAttribute('role', 'group');
+    region.setAttribute('aria-label', 'Run activity');
+    if (!groups.length) region.append(element('p', 'meta', 'No current run activity.'));
+    for (const group of groups) {
+      const disclosure = element('details', 'execution-task-group');
+      disclosure.dataset.taskGroup = group.id;
+      const summary = element('summary', 'execution-group-summary');
+      summary.append(element('span', 'execution-group-count', String(group.tasks.length)), element('span', '', group.id === 'available' ? 'Ready' : group.label));
+      disclosure.append(summary);
+      function populate() {
+        if (disclosure.querySelector('ul')) return;
+        const list = element('ul', 'execution-task-links');
+        for (const task of group.tasks) {
+          const row = element('li');
+          const control = button(task.title, () => { if (!selectFromControl(task.id)) focusNode(task.id); });
+          control.dataset.taskRef = task.id;
+          row.append(control);
+          if (task.detail) row.append(element('span', 'meta', task.detail));
+          list.append(row);
+        }
+        disclosure.append(list);
+      }
+      disclosure.open = openGroups.has(group.id);
+      if (disclosure.open) populate();
+      disclosure.addEventListener('toggle', () => {
+        if (!root.contains(disclosure)) return;
+        if (disclosure.open) populate();
+        if (openGroups.has(group.id) === disclosure.open) return;
+        if (disclosure.open) openGroups.add(group.id); else openGroups.delete(group.id);
+        callbacks.onTaskGroupsChange?.([...openGroups]);
+      });
+      region.append(disclosure);
+    }
+    return region;
+  }
+
   function renderShell() {
+    const previousActivity = root.querySelector('.execution-active-tasks');
+    const active = document.activeElement;
+    const restoreHeaderFocus = headerAction && active === headerAction;
+    const focusedCrumb = root.contains(active) ? active.dataset?.crumbLevel : null;
+    const focusedGroup = previousActivity?.contains(active) ? active.closest('[data-task-group]') : null;
+    const openGroups = new Set(previousActivity
+      ? Array.from(previousActivity.querySelectorAll('details[open]'), disclosure => disclosure.dataset.taskGroup)
+      : openTaskGroups);
     const head = element('header', 'execution-head stack');
-    const crumbs = element('nav', 'cluster');
+    const crumbs = element('nav', 'cluster execution-crumbs');
     crumbs.dataset.testid = 'execution-breadcrumbs';
     crumbs.setAttribute('aria-label', 'Breadcrumb');
-    crumbs.append(element('span', 'meta', 'Execution'));
+    if (!currentDocument.activeTaskGroups) crumbs.append(element('span', 'meta', 'Execution'));
+    let restoreCrumbFocus;
     currentDocument.breadcrumbs?.forEach((crumb, index) => {
-      crumbs.append(element('span', 'meta', '/'));
-      const control = button(`${levelName(currentDocument, crumb.level)}: ${crumb.label}`, () => {
+      if (index || !currentDocument.activeTaskGroups) {
+        const separator = element('span', 'meta', '/');
+        separator.setAttribute('aria-hidden', 'true');
+        crumbs.append(separator);
+      }
+      const current = index === currentDocument.breadcrumbs.length - 1;
+      const label = `${levelName(currentDocument, crumb.level)}: ${crumb.label}`;
+      const navigable = !current && (callbacks.canNavigate?.(crumb) ?? Boolean(callbacks.onNavigate));
+      const control = navigable ? button(label, () => {
         callbacks.onNavigate?.({ level: crumb.level, focusId: crumb.label });
-      });
+      }) : element('span', 'meta', label);
+      if (navigable) control.className = 'execution-crumb-control';
+      if (navigable && focusedCrumb === crumb.level) restoreCrumbFocus = control;
       control.dataset.crumbLevel = crumb.level;
       control.dataset.crumbLabel = crumb.label;
-      control.setAttribute('aria-current', index === currentDocument.breadcrumbs.length - 1 ? 'page' : 'false');
+      if (current) control.setAttribute('aria-current', 'page');
       crumbs.append(control);
     });
-    head.append(crumbs, element('h2', '', currentDocument.title), element('p', 'meta execution-subtitle', currentDocument.subtitle));
-    if (currentDocument.statusSentence) {
+    const heading = element('div', 'cluster spread execution-title-row');
+    heading.append(element('h2', '', currentDocument.title));
+    if (headerAction) heading.append(headerAction);
+    head.append(crumbs, heading);
+    if (!currentDocument.activeTaskGroups) head.append(element('p', 'meta execution-subtitle', currentDocument.subtitle));
+    let restoreTaskFocus;
+    if (currentDocument.activeTaskGroups) {
+      const activity = renderActiveTasks(currentDocument.activeTaskGroups, openGroups);
+      for (const disclosure of activity.querySelectorAll('details')) {
+        const groupId = disclosure.dataset.taskGroup;
+        if (focusedGroup?.dataset.taskGroup !== groupId) continue;
+        restoreTaskFocus = Array.from(disclosure.querySelectorAll('[data-task-ref]'))
+          .find(control => control.dataset.taskRef === active.dataset.taskRef) ?? disclosure.querySelector('summary');
+      }
+      if (focusedGroup && !restoreTaskFocus) {
+        restoreTaskFocus = activity.querySelector('summary') ?? head.querySelector('h2');
+        if (restoreTaskFocus?.tagName === 'H2') restoreTaskFocus.tabIndex = -1;
+      }
+      head.append(activity);
+    } else if (currentDocument.statusSentence) {
       const sentence = element('p', 'execution-sentence');
       sentence.dataset.testid = 'execution-status-sentence';
       sentence.append(element('span', 'meta', 'Status · '), document.createTextNode(`${currentDocument.statusSentence.text} `));
@@ -472,7 +611,7 @@ export function createExecutionView({ document: initialDocument, timeline: initi
     // two presentations, selection and collapsed state shared between them.
     modeControl = segmentedControl({
       label: 'Presentation mode',
-      options: [{ value: 'graph', label: 'Graph' }, { value: 'list', label: 'List' }],
+      options: [{ value: 'graph', label: 'Graph' }, { value: 'list', label: currentDocument.activeTaskGroups ? 'Board' : 'List' }],
       current: currentMode,
       onChange: next => setMode(next),
     });
@@ -480,55 +619,123 @@ export function createExecutionView({ document: initialDocument, timeline: initi
     const legend = element('ul', 'cluster execution-legend');
     legend.setAttribute('aria-label', 'Edge kinds');
     for (const [kind, label] of EDGE_LEGEND) {
+      if (currentDocument.activeTaskGroups && !currentDocument.edges.some(edge => edge.kind === kind)) continue;
       const item = element('li', `edge-${kind}`);
-      item.append(element('span', 'meta', label));
+      item.append(element('span', 'meta', currentDocument.activeTaskGroups && kind === 'dependency' ? 'Declared prerequisite' : label));
       legend.append(item);
     }
-    toolbar.append(legend);
+    if (legend.childElementCount) toolbar.append(legend);
     const presentation = presentationOf(currentDocument);
     const dagLegend = element('p', 'meta execution-pane-legend',
       `Pane 1 — ${presentation.graphLabel}: ${presentation.graphDescription} Pane 2 — ${presentation.timelineLabel}: ${presentation.timelineDescription}`);
-    head.append(toolbar, dagLegend);
+    head.append(toolbar);
+    if (!currentDocument.activeTaskGroups) head.append(dagLegend);
     const body = element('div', 'execution-body stack');
     body.dataset.testid = 'execution-body';
-    root.replaceChildren(head, status, body, inspector);
+    root.replaceChildren(head);
+    if (!currentDocument.activeTaskGroups) root.append(status);
+    root.append(body, inspector);
     if (dockPanel) root.append(dockPanel.element); // the dock survives re-shells
+    if (restoreHeaderFocus) headerAction.focus({ preventScroll: true });
+    else (restoreTaskFocus ?? restoreCrumbFocus)?.focus({ preventScroll: true });
   }
 
-  function renderBody() {
+  function renderBody(restoreTimingFocus = null) {
     const body = root.querySelector('.execution-body');
-    const previousGraph = body.querySelector('.execution-graph-viewport');
-    const previousTimeline = body.querySelector('.execution-timeline-viewport');
-    const focusedId = previousGraph?.contains(document.activeElement) ? document.activeElement.dataset.nodeId : null;
+    const focused = document.activeElement;
+    const focusedId = body.contains(focused) ? focused.dataset?.nodeId : null;
+    const timingFocus = restoreTimingFocus ?? timelineDetailFocus(body, focused);
     graphViewport.capture();
-    if (previousTimeline) timelineScroll = { scrollLeft: previousTimeline.scrollLeft ?? timelineScroll.scrollLeft,
-      scrollTop: previousTimeline.scrollTop ?? timelineScroll.scrollTop };
+    captureTimelineScroll(body);
     body.replaceChildren();
-    const state = { selectedId, collapsed, childrenOf, focus: focusNode, onToggle: toggleGroup, onSelect: select };
+    const state = { selectedId, collapsed, childrenOf, focus: focusNode, onToggle: toggleGroup,
+      onSelect: selectFromControl, onAttemptSelect: selectAttempt };
     const presentation = presentationOf(currentDocument);
-    const { wrap, region } = renderGraph(currentDocument, state, graphViewport, presentation);
-    wrap.hidden = currentMode === 'list';
-    body.append(wrap);
-    const list = element('ol', 'execution-list');
+    if (currentMode === 'graph') {
+      body.append(renderGraph(currentDocument, state, graphViewport, presentation).wrap);
+    }
+    const rows = listModel(currentDocument, { collapsed }).rows;
+    const list = currentDocument.activeTaskGroups
+      ? runCardBoard(rows, state, currentDocument.activeTaskGroups)
+      : element('ol', 'execution-list');
     list.dataset.testid = 'execution-list';
-    for (const row of listModel(currentDocument, { collapsed }).rows) list.append(listRow(row, state));
+    if (!currentDocument.activeTaskGroups) for (const row of rows) list.append(listRow(row, state));
     list.hidden = currentMode !== 'list';
     body.append(list);
-    body.append(renderTimeline(currentTimeline, state, presentation, currentDocument));
+    renderTimelinePane(body, timingFocus);
     const currentViewport = graphViewport.getState();
     root.dataset.viewport = `${currentViewport.scrollLeft},${currentViewport.scrollTop},${currentViewport.scale}`;
-    const nextTimelineViewport = body.querySelector('.execution-timeline-viewport');
-    if (nextTimelineViewport) {
-      nextTimelineViewport.scrollLeft = timelineScroll.scrollLeft;
-      nextTimelineViewport.scrollTop = timelineScroll.scrollTop;
-      root.dataset.timelineViewport = `${timelineScroll.scrollLeft},${timelineScroll.scrollTop}`;
-    }
-    if (focusedId) region.querySelector(`.execution-node[data-node-id="${focusedId}"]`)?.focus();
+    if (focusedId) focusNode(focusedId);
     root.dataset.level = currentDocument.level;
+    root.dataset.liveRun = String(Boolean(currentDocument.activeTaskGroups));
+    root.dataset.presentationMode = currentMode;
     root.dataset.docId = currentDocument.docId;
     root.dataset.viewId = currentDocument.viewId;
     const visibleLevel = currentDocument.levelLabels ? levelName(currentDocument, currentDocument.level) : currentDocument.level;
     status.textContent = `${currentDocument.nodes.length} nodes · level ${visibleLevel}${currentDocument.focusId ? ` · focus ${currentDocument.focusId}` : ''} · view revision ${viewRevision}${currentDocument.ignoredObservations?.length ? ` · ${currentDocument.ignoredObservations.length} unsupported observations unrendered` : ''}`;
+  }
+
+  function captureTimelineScroll(body) {
+    const viewport = body.querySelector('.execution-timeline-viewport');
+    if (viewport) timelineScroll = { scrollLeft: viewport.scrollLeft ?? timelineScroll.scrollLeft,
+      scrollTop: viewport.scrollTop ?? timelineScroll.scrollTop };
+    const details = body.querySelector('.execution-timeline-details');
+    if (details) {
+      setTimelineDetailsOpen(details.open);
+      if (details.open) timelineDetailsScroll = details.querySelector('.execution-notes').scrollTop ?? 0;
+    }
+  }
+
+  function setTimelineDetailsOpen(open) {
+    if (open === timelineDetailsOpen) return;
+    timelineDetailsOpen = open;
+    callbacks.onTimelineDetailsChange?.(open);
+  }
+
+  function timelineDetailFocus(body, active) {
+    const details = body.querySelector('.execution-timeline-details');
+    if (details?.contains(active)) return active.matches('summary') ? 'summary' : '.execution-notes';
+    return null;
+  }
+
+  function renderTimelinePane(body, timingFocus = timelineDetailFocus(body, document.activeElement)) {
+    const state = { focus: focusNode, onSelect: selectFromControl, onAttemptSelect: selectAttempt, timelineDetailsOpen };
+    const previous = body.querySelector('.execution-timeline-panel');
+    const active = document.activeElement;
+    const attemptId = previous?.contains(active) ? active.dataset?.attemptId : null;
+    const pane = renderTimeline(currentTimeline, state, presentationOf(currentDocument), currentDocument);
+    const details = pane.querySelector('.execution-timeline-details');
+    details?.addEventListener('toggle', () => {
+      if (root.contains(details)) setTimelineDetailsOpen(details.open);
+    });
+    if (previous) previous.replaceWith(pane); else body.append(pane);
+    const notes = pane.querySelector('.execution-notes');
+    if (notes && timelineDetailsOpen) notes.scrollTop = timelineDetailsScroll;
+    const viewport = pane.querySelector('.execution-timeline-viewport');
+    if (viewport) {
+      viewport.scrollLeft = timelineScroll.scrollLeft;
+      viewport.scrollTop = timelineScroll.scrollTop;
+      root.dataset.timelineViewport = `${timelineScroll.scrollLeft},${timelineScroll.scrollTop}`;
+    }
+    if (attemptId) {
+      Array.from(pane.querySelectorAll('[data-attempt-id]')).find(node =>
+        node.dataset.attemptId === attemptId && node.dataset.taskId === active.dataset.taskId)?.focus({ preventScroll: true });
+    } else if (active?.classList?.contains('execution-timeline-viewport') && previous?.contains(active)) {
+      viewport?.focus({ preventScroll: true });
+    } else if (timingFocus) {
+      pane.querySelector(`.execution-timeline-details ${timingFocus}`)?.focus({ preventScroll: true });
+    }
+  }
+
+  function selectAttempt({ taskId, attemptId }) {
+    if (callbacks.onAttemptSelect && callbacks.onAttemptSelect({ taskId, attemptId }) !== false) return;
+    select(attemptId);
+  }
+
+  function selectFromControl(nodeId) {
+    if (callbacks.onNodeSelect?.({ nodeId })) return true;
+    select(nodeId);
+    return false;
   }
 
   function select(nodeId) {
@@ -552,13 +759,37 @@ export function createExecutionView({ document: initialDocument, timeline: initi
 
   function renderInspector() {
     const node = selectedId ? nodeById(selectedId) : null;
+    const task = node && callbacks.inspectedTask?.(node.id);
+    const previous = inspector.querySelector('.execution-item-details');
+    if (task) {
+      inspector.classList.add('execution-item-inspector');
+      if (root.firstChild !== inspector) root.prepend(inspector);
+    } else {
+      inspector.classList.remove('execution-item-inspector');
+      if (root.firstChild === inspector) root.append(inspector);
+    }
     inspector.replaceChildren();
-    inspector.append(element('h3', '', 'Inspector'));
+    if (!task) inspector.append(element('h3', '', 'Inspector'));
     if (!node) {
       inspector.append(element('p', 'meta', 'Select a node or timeline interval to inspect its summary, source, changes and evidence.'));
       return;
     }
-    inspector.append(element('code', '', node.id), element('p', '', node.title));
+    let details = inspector;
+    if (task) {
+      const states = element('div', 'cluster');
+      const blocked = node.kind === 'task' && task.blocker && task.execution === 'not_started';
+      states.append(statusChip(blocked ? { state: 'attention', label: 'Blocked' } : node.execution), statusChip(node.verification));
+      inspector.append(states);
+      if (task.blocker) inspector.append(element('p', 'execution-item-blocker', task.blocker));
+      const summary = node.kind === 'attempt' ? node.summary : task.scope;
+      if (summary && summary !== task.title) inspector.append(element('p', '', summary));
+      details = element('details', 'execution-item-details');
+      details.dataset.itemId = node.id;
+      details.open = previous?.dataset.itemId === node.id && previous.open;
+      details.append(element('summary', '', node.kind === 'attempt' ? 'Attempt details' : 'Task details'));
+      inspector.append(details);
+    }
+    details.append(element('code', '', node.id), element('p', '', node.title));
     const inspectorSource = typeof currentDocument.inspectorSource === 'string' && currentDocument.inspectorSource.trim()
       ? currentDocument.inspectorSource.trim() : `Accepted plan ${currentDocument.docId} · recorded observations only`;
     const sections = [
@@ -570,21 +801,21 @@ export function createExecutionView({ document: initialDocument, timeline: initi
     for (const [heading, text] of sections) {
       const section = element('section', 'stack');
       section.append(element('h4', '', heading), element('p', '', text));
-      inspector.append(section);
+      details.append(section);
     }
     const edgesSection = element('section', 'stack');
     edgesSection.append(element('h4', '', 'Edges'));
     const relevant = currentDocument.edges.filter(edge => edge.from === node.id || edge.to === node.id);
     if (!relevant.length) edgesSection.append(element('p', 'meta', 'No declared edges involve this node.'));
     for (const edge of relevant) edgesSection.append(element('p', 'meta', `${edge.from} → ${edge.to} · ${edge.kind} · ${edge.label}`));
-    inspector.append(edgesSection);
+    details.append(edgesSection);
     const attempt = currentTimeline.intervals.find(interval => interval.attemptId === selectedId) ?? null;
     if (attempt) {
       const timelineSection = element('section', 'stack');
       timelineSection.append(element('h4', '', 'Timeline interval'));
       timelineSection.append(element('p', 'meta',
         `${attempt.agentId} · lane ${attempt.lane} · ${new Date(attempt.startMs).toISOString()} → ${attempt.endMs == null ? 'open (no terminal record)' : new Date(attempt.endMs).toISOString()} · state ${attempt.state}`));
-      inspector.append(timelineSection);
+      details.append(timelineSection);
     }
     if (node.drill) {
       const drill = button(`Drill into ${node.drill}`, () => callbacks.onDrill?.({ nodeId: node.id, level: nextLevelDown(), focusId: node.drill }));
@@ -597,7 +828,7 @@ export function createExecutionView({ document: initialDocument, timeline: initi
         event => openDock(node.id, event.currentTarget));
       dockOpen.dataset.testid = 'execution-dock-open';
       inspector.append(dockOpen);
-    } else {
+    } else if (!task) {
       const wrap = element('div', 'stack');
       const control = button('Drill into this object', null, { disabled: true });
       control.className = 'execution-action';
@@ -739,9 +970,10 @@ export function createExecutionView({ document: initialDocument, timeline: initi
    *  open dock (its detail rebuilds from the fresh state). */
   function applyUpdate(nextDocument, nextTimeline) {
     graphViewport.capture();
-    const liveTimeline = root.querySelector('.execution-timeline-viewport');
-    if (liveTimeline) timelineScroll = { scrollLeft: liveTimeline.scrollLeft ?? timelineScroll.scrollLeft,
-      scrollTop: liveTimeline.scrollTop ?? timelineScroll.scrollTop };
+    const inspectorFocus = inspector.classList.contains('execution-item-inspector') && inspector.contains(document.activeElement)
+      ? document.activeElement : null;
+    const timingFocus = timelineDetailFocus(root, document.activeElement);
+    captureTimelineScroll(root);
     const preserved = {
       level: currentDocument.level, focusId: currentDocument.focusId ?? null,
       selectedId, collapsed: [...collapsed].sort(), mode: currentMode,
@@ -754,8 +986,13 @@ export function createExecutionView({ document: initialDocument, timeline: initi
     if (selectedId && !nodeById(selectedId)) selectedId = null;
     viewRevision += 1;
     renderShell();
-    renderBody();
+    renderBody(timingFocus);
     renderInspector();
+    if (inspectorFocus) {
+      const target = inspectorFocus.tagName === 'SUMMARY' ? inspector.querySelector('summary')
+        : inspectorFocus.tagName === 'BUTTON' ? inspector.querySelector('button') : inspector;
+      (target ?? inspector).focus({ preventScroll: true });
+    }
     refreshDockOnUpdate();
     lastUpdate = { ...preserved, selectedPreserved: preserved.selectedId == null || preserved.selectedId === selectedId,
       viewRevision, nodeCount: currentDocument.nodes.length };
@@ -763,11 +1000,54 @@ export function createExecutionView({ document: initialDocument, timeline: initi
     return structuredClone(lastUpdate);
   }
 
+  function advanceTimelineClock(clockMs, rebuildTimeline) {
+    const body = root.querySelector('.execution-body');
+    const pane = body.querySelector('.execution-timeline-panel');
+    const nextTimeline = advanceTimelineModel(currentTimeline, clockMs);
+    if (nextTimeline === currentTimeline) return;
+    if (pane && nextTimeline) {
+      const geometry = intervalGeometry(nextTimeline);
+      const percent = value => `${value.toFixed(3)}%`;
+      const setAttribute = (node, name, value) => { if (node.getAttribute(name) !== value) node.setAttribute(name, value); };
+      for (const bar of pane.querySelectorAll('.execution-interval')) {
+        const position = geometry.get(bar.dataset.attemptId);
+        setAttribute(bar, 'x', percent(position.leftPercent));
+        setAttribute(bar, 'width', percent(position.widthPercent));
+      }
+      for (const link of pane.querySelectorAll('.execution-retry-link')) {
+        const x = percent(geometry.get(link.dataset.to).leftPercent);
+        setAttribute(link, 'x1', x);
+        setAttribute(link, 'x2', x);
+      }
+      const ticks = timelineAxis(nextTimeline);
+      pane.querySelectorAll('.execution-axis-tick').forEach((node, index) => {
+        const label = ticks[index].label;
+        if (node.textContent !== label) node.textContent = label;
+      });
+      pane.querySelectorAll('.execution-overlap-example').forEach((node, index) => {
+        const label = overlapLabel(nextTimeline.overlaps[index]);
+        if (node.textContent !== label) node.textContent = label;
+      });
+      currentTimeline = nextTimeline;
+      return;
+    }
+    captureTimelineScroll(body);
+    currentTimeline = structuredClone(nextTimeline ?? rebuildTimeline());
+    renderTimelinePane(body);
+  }
+
   function focusNode(nodeId) {
-    const selector = currentMode === 'list' ? `.execution-row-control[data-node-id="${nodeId}"]` : `.execution-node[data-node-id="${nodeId}"]`;
-    const target = root.querySelector(selector) ?? root.querySelector(`.execution-interval[data-attempt-id="${nodeId}"]`);
-    if (target) target.focus();
-    return Boolean(target);
+    const modes = currentMode === 'list' ? ['execution-row-control', 'execution-node'] : ['execution-node', 'execution-row-control'];
+    for (const selector of [
+      ...modes.map(mode => `.${mode}[data-node-id="${nodeId}"]`),
+      `.execution-interval[data-attempt-id="${nodeId}"]`,
+    ]) {
+      const target = root.querySelector(selector);
+      if (!target) continue;
+      target.focus();
+      if (document.activeElement === target) return true;
+    }
+    return false;
   }
 
   function moveFocusInList(currentId, delta) {
@@ -791,7 +1071,12 @@ export function createExecutionView({ document: initialDocument, timeline: initi
     }
     const attemptId = event.target.dataset?.attemptId;
     if (attemptId) {
-      if (key === 'Enter' || key === ' ') { event.preventDefault(); select(attemptId); }
+      if (key === 'Enter' || key === ' ') {
+        event.preventDefault();
+        const interval = currentTimeline.intervals.find(entry => entry.attemptId === attemptId
+          && (entry.taskId ?? '') === event.target.dataset.taskId);
+        if (interval) selectAttempt(interval);
+      }
       return;
     }
     const nodeId = event.target.dataset?.nodeId;
@@ -862,6 +1147,7 @@ export function createExecutionView({ document: initialDocument, timeline: initi
     toggleGroup,
     setMode,
     applyUpdate,
+    advanceTimelineClock,
     openDock,
     setViewport: (viewport, reason) => graphViewport.setViewport(viewport, reason),
     fitViewport: () => graphViewport.fit(),

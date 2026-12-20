@@ -5,6 +5,10 @@ loaded it. Start with the smallest workflow that fits the request, and keep
 host observations separate from package evidence. See [host routes](reference/host-routes.md)
 before assuming a command is available.
 
+## Start naturally in 2.0
+
+Use the [practical 2.0 tutorial](reference/workflows-2.0.0.md) for a research-to-build task, interactive Canvas, native worker activity, and the paired benchmark. A direct request is the normal starting point. The explicit command playbooks below are available when the work requires durable planning, a resumed execution, or a focused review.
+
 ## Choose a workflow
 
 | Situation | Start with | Outcome |

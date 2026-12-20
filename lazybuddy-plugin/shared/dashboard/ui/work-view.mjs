@@ -1,13 +1,9 @@
 import { button, element, statusChip, taskCard } from './components.mjs';
-import { layeredDAGLayout } from './graph-layout.mjs';
+import { hasFinishedPrerequisites, layeredDAGLayout } from './graph-layout.mjs';
 
 const executionRole = { not_started: 'neutral', running: 'active', finished: 'neutral', failed: 'failed', cancelled: 'neutral' };
 const verificationRole = { unverified: 'neutral', verifying: 'active', verified: 'verified', failed: 'failed', stale: 'stale', unavailable: 'unavailable' };
 const titleCase = value => value.replaceAll('_', ' ').replace(/^./, letter => letter.toUpperCase());
-
-function readiness(task, byId) {
-  return task.execution === 'not_started' && task.depends_on.every(id => byId.get(id)?.execution === 'finished');
-}
 
 export function deriveWorkSummary(snapshot, connection = 'connected') {
   const running = snapshot.tasks.filter(task => task.execution === 'running');
@@ -26,7 +22,7 @@ export function deriveWorkSummary(snapshot, connection = 'connected') {
 }
 
 function taskPresentation(task, byId) {
-  const progress = `${task.progress.verified} of ${task.progress.total} required checks${readiness(task, byId) ? ' · Parallel-ready' : ''}`;
+  const progress = `${task.progress.verified} of ${task.progress.total} required checks${hasFinishedPrerequisites(task, byId) ? ' · Dependencies met' : ''}`;
   return { id: task.id, title: task.title,
     execution: { state: executionRole[task.execution], label: titleCase(task.execution) },
     verification: { state: verificationRole[task.verification], label: titleCase(task.verification) }, progress };
@@ -41,7 +37,11 @@ export function createWorkView({ snapshot, callbacks = {}, context = {} }) {
   let current = snapshot;
   let selectedTaskId = context.selectedTaskId ?? null;
   let mode = context.mode === 'list' ? 'list' : 'graph';
+  let connectionState = context.connection ?? 'connected';
+  let renderedKey;
+  let narrow = false;
   const manualPositions = {};
+  let viewport = { left: 0, top: 0 };
   const root = element('section', 'work-view stack');
   root.dataset.testid = 'work-view';
 
@@ -51,48 +51,9 @@ export function createWorkView({ snapshot, callbacks = {}, context = {} }) {
     callbacks.onSelect?.({ taskId, trigger });
   }
 
-  function render() {
-    const graphViewport = root.querySelector('.graph-viewport');
-    const viewport = { left: graphViewport?.scrollLeft ?? 0, top: graphViewport?.scrollTop ?? 0 };
-    const focused = root.contains(document.activeElement) ? { taskId: document.activeElement.dataset.taskId, view: document.activeElement.dataset.view } : null;
-    root.replaceChildren();
-    const summary = deriveWorkSummary(current, context.connection ?? 'connected');
-    const contextBar = element('header', 'context-bar panel');
-    const identity = element('div', 'stack');
-    identity.append(element('span', 'meta', `${current.project_id} / ${current.run_id}`), element('strong', '', `Revision ${current.revision} · plan ${current.plan_revision}`));
-    const connection = element('div'); connection.dataset.testid = 'connection-status';
-    connection.append(statusChip({ state: context.connection === 'disconnected' ? 'attention' : 'neutral', label: context.connection === 'disconnected' ? 'Disconnected' : 'Snapshot connected' }));
-    contextBar.append(identity, connection);
-    const now = element('div', 'now-line panel');
-    now.append(element('span', 'meta', 'Now'), element('strong', '', summary.now), element('span', 'meta', `${summary.runningCount} observed running`));
-    root.append(contextBar, now);
-    if (summary.attention.length) {
-      const section = element('section', 'attention-panel panel');
-      section.append(element('h2', '', 'Needs attention'));
-      const list = element('ol', 'attention-list');
-      for (const item of summary.attention) {
-        const row = element('li'); const control = button(item.title, event => item.taskId ? select(item.taskId, event.currentTarget) : callbacks.onAttention?.({ id: item.id, trigger: event.currentTarget }));
-        if (item.taskId) control.dataset.taskId = item.taskId; control.dataset.view = 'attention'; row.append(control, element('p', 'meta', item.detail)); list.append(row);
-      }
-      section.append(list);
-      if (summary.attentionRemaining) section.append(element('p', 'meta', `${summary.attentionRemaining} more item${summary.attentionRemaining === 1 ? '' : 's'}`));
-      root.append(section);
-    }
-    const body = element('section', 'work-body stack');
-    const bodyHeader = element('header', 'cluster spread');
-    bodyHeader.append(element('h2', '', 'Work'));
-    const switcher = element('div', 'view-switcher cluster');
-    switcher.dataset.nativeSegmented = 'true';
-    switcher.setAttribute('role', 'group');
-    switcher.setAttribute('aria-label', 'Work presentation');
-    for (const value of ['graph', 'list']) {
-      const control = button(titleCase(value), () => { mode = value; callbacks.onModeChange?.({ mode }); render(); });
-      control.setAttribute('aria-pressed', String(mode === value)); control.dataset.mode = value; switcher.append(control);
-    }
-    bodyHeader.append(switcher); body.append(bodyHeader);
-    const byId = new Map(current.tasks.map(task => [task.id, task]));
+  function renderGraph(byId) {
     const layout = layeredDAGLayout(current.tasks, manualPositions);
-    const graph = element('div', 'graph-viewport'); graph.hidden = mode !== 'graph'; graph.tabIndex = 0; graph.setAttribute('aria-label', 'Task dependency graph');
+    const graph = element('div', 'graph-viewport'); graph.tabIndex = 0; graph.setAttribute('aria-label', 'Task dependency graph');
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     svg.classList.add('work-graph'); svg.setAttribute('viewBox', `0 0 ${layout.width} ${layout.height}`); svg.setAttribute('width', layout.width); svg.setAttribute('height', layout.height);
     const edgeLayer = document.createElementNS(svg.namespaceURI, 'g'); edgeLayer.classList.add('graph-edges');
@@ -119,19 +80,98 @@ export function createWorkView({ snapshot, callbacks = {}, context = {} }) {
       control.addEventListener('pointerup', event => { if (!drag) return; control.releasePointerCapture(event.pointerId); if (dragged) { const point = mutable.get(node.id); manualPositions[node.id] = { x: point.x, y: point.y }; callbacks.onLayoutChange?.({ taskId: node.id, ...manualPositions[node.id] }); } drag = null; });
       foreign.append(control); nodeLayer.append(foreign);
     }
-    svg.append(edgeLayer, nodeLayer); graph.append(svg); body.append(graph);
-    const list = element('div', 'task-list stack'); list.hidden = mode !== 'list';
-    for (const task of current.tasks) { const control = taskCard({ ...taskPresentation(task, byId), selected: selectedTaskId === task.id, onSelect: event => select(task.id, event.currentTarget) }); control.dataset.view = 'list'; list.append(control); }
-    body.append(list); root.append(body);
+    svg.append(edgeLayer, nodeLayer); graph.append(svg);
+    return graph;
+  }
+
+  function render() {
+    const presentation = narrow ? 'list' : mode;
+    const summary = deriveWorkSummary(current, connectionState);
+    const key = JSON.stringify([presentation, connectionState, current.project_id, current.run_id, current.revision,
+      current.plan_revision, summary, current.tasks.map(task =>
+        [task.id, task.title, task.execution, task.verification, Boolean(task.blocker),
+          task.progress.verified, task.progress.total, task.depends_on])]);
+    if (key === renderedKey) return;
+    const graphViewport = root.querySelector('.graph-viewport');
+    if (graphViewport) viewport = { left: graphViewport.scrollLeft, top: graphViewport.scrollTop };
+    const focused = root.contains(document.activeElement) ? document.activeElement.dataset : null;
+    root.replaceChildren();
+    const contextBar = element('header', 'context-bar panel');
+    const identity = element('div', 'stack');
+    identity.append(element('span', 'meta', `${current.project_id} / ${current.run_id}`), element('strong', '', `Revision ${current.revision} · plan ${current.plan_revision}`));
+    const connection = element('div'); connection.dataset.testid = 'connection-status';
+    connection.append(statusChip({ state: connectionState === 'disconnected' ? 'attention' : 'neutral',
+      label: connectionState === 'disconnected' ? 'Disconnected' : 'Snapshot connected' }));
+    contextBar.append(identity, connection);
+    const now = element('div', 'now-line panel');
+    now.append(element('span', 'meta', 'Now'), element('strong', '', summary.now), element('span', 'meta', `${summary.runningCount} observed running`));
+    root.append(contextBar, now);
+    if (summary.attention.length) {
+      const section = element('section', 'attention-panel panel');
+      section.append(element('h2', '', 'Needs attention'));
+      const list = element('ol', 'attention-list');
+      for (const item of summary.attention) {
+        const row = element('li'); const control = button(item.title, event => item.taskId ? select(item.taskId, event.currentTarget) : callbacks.onAttention?.({ id: item.id, trigger: event.currentTarget }));
+        if (item.taskId) control.dataset.taskId = item.taskId; control.dataset.view = 'attention'; row.append(control, element('p', 'meta', item.detail)); list.append(row);
+      }
+      section.append(list);
+      if (summary.attentionRemaining) section.append(element('p', 'meta', `${summary.attentionRemaining} more item${summary.attentionRemaining === 1 ? '' : 's'}`));
+      root.append(section);
+    }
+    const body = element('section', 'work-body stack');
+    const bodyHeader = element('header', 'cluster spread');
+    bodyHeader.append(element('h2', '', 'Work'));
+    const switcher = element('div', 'view-switcher cluster');
+    switcher.dataset.nativeSegmented = 'true';
+    switcher.setAttribute('role', 'group');
+    switcher.setAttribute('aria-label', 'Work presentation');
+    for (const value of ['graph', 'list']) {
+      const control = button(titleCase(value), () => { mode = value; callbacks.onModeChange?.({ mode }); render(); });
+      control.setAttribute('aria-pressed', String(presentation === value)); control.dataset.mode = value; switcher.append(control);
+    }
+    bodyHeader.append(switcher); body.append(bodyHeader);
+    const byId = new Map(current.tasks.map(task => [task.id, task]));
+    if (presentation === 'graph') {
+      body.append(renderGraph(byId));
+    } else {
+      const list = element('div', 'task-list stack');
+      for (const task of current.tasks) {
+        const control = taskCard({ ...taskPresentation(task, byId), selected: selectedTaskId === task.id,
+          onSelect: event => select(task.id, event.currentTarget) });
+        control.dataset.view = 'list';
+        list.append(control);
+      }
+      body.append(list);
+    }
+    root.append(body);
     const next = element('section', 'next-panel panel stack'); next.append(element('h2', '', 'Next'));
     const queue = element('ol', 'queue'); queue.dataset.testid = 'queue-list';
     for (const plan of summary.queue) { const row = element('li'); row.append(element('strong', '', plan.title), statusChip({ state: plan.readiness === 'held' ? 'attention' : 'neutral', label: `${titleCase(plan.readiness)} · priority ${plan.priority}` })); queue.append(row); }
     if (!summary.queue.length) queue.append(element('li', 'meta', 'No queued plans.'));
     next.append(queue, element('p', 'meta', 'Queue order does not authorize execution.')); root.append(next);
-    const restored = root.querySelector(`.graph-viewport`); restored.scrollLeft = viewport.left; restored.scrollTop = viewport.top;
+    const restored = root.querySelector('.graph-viewport');
+    if (restored) {
+      restored.scrollLeft = viewport.left;
+      restored.scrollTop = viewport.top;
+    }
     if (focused?.taskId) root.querySelector(`[data-view="${focused.view}"][data-task-id="${CSS.escape(focused.taskId)}"]`)?.focus();
+    else if (focused?.mode) switcher.querySelector(`[data-mode="${presentation}"]`)?.focus();
+    renderedKey = key;
   }
   render();
-  return { element: root, update(nextSnapshot) { current = nextSnapshot; if (selectedTaskId && !current.tasks.some(task => task.id === selectedTaskId)) selectedTaskId = null; render(); },
+  if (globalThis.ResizeObserver) new ResizeObserver(([entry]) => {
+    if (!entry.contentRect.width) return;
+    const body = root.querySelector('.work-body');
+    const compact = getComputedStyle(body).getPropertyValue('--work-compact').trim() === '1';
+    if (compact === narrow) return;
+    narrow = compact;
+    render();
+  }).observe(root);
+  return { element: root, update(nextSnapshot, { connection = connectionState } = {}) {
+    current = nextSnapshot;
+    connectionState = connection;
+    if (selectedTaskId && !current.tasks.some(task => task.id === selectedTaskId)) selectedTaskId = null;
+    render();
+  },
     select(taskId) { const trigger = root.querySelector(`[data-task-id="${CSS.escape(taskId)}"]`); if (trigger) select(taskId, trigger); }, getState() { return { selectedTaskId, mode, positions: structuredClone(manualPositions) }; } };
 }

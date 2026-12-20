@@ -3,18 +3,25 @@
 # Redacts secrets, records changed files and artifact paths.
 set -euo pipefail
 
-source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/bounded-input.bash"
-hook_read_input || exit 0
-python3 - "$HOOK_INPUT_FILE" <<'PY'
+# Supply code separately so stdin remains the native hook event.
+IFS= read -r -d '' hook_code <<'PY' || true
 import datetime
 import glob
 import json
 import os
 import sys
 
+limit = 1048576
 try:
-    with open(sys.argv[1], encoding="utf-8") as handle:
-        payload = json.load(handle)
+    raw = sys.stdin.buffer.read(limit + 1)
+except OSError:
+    print('{"error":"hook_input_unreadable"}', file=sys.stderr)
+    raise SystemExit(0)
+if len(raw) > limit:
+    print('{"error":"hook_input_too_large","limit_bytes":1048576}', file=sys.stderr)
+    raise SystemExit(0)
+try:
+    payload = json.loads(raw.decode('utf-8'))
 except (json.JSONDecodeError, UnicodeDecodeError, RecursionError):
     raise SystemExit(0)
 
@@ -69,3 +76,4 @@ if tool_name in ('Write', 'Edit'):
 with open(os.path.join(active_run, 'events.jsonl'), 'a', encoding='utf-8') as event_handle:
     event_handle.write(json.dumps(event, default=str) + '\n')
 PY
+python3 -c "$hook_code"
