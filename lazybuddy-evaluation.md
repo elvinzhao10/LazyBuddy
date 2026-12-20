@@ -1,5 +1,7 @@
 # LazyBuddy verification evidence
 
+[2.0 professional-work evaluation](docs/reference/evaluation-2.0.0.md) covers the post-release matched hosted benchmark and iterative delivery results.
+
 This document records public, present-tense evidence for the LazyBuddy package.
 It is not evidence that a specific CodeBuddy or WorkBuddy session has loaded a
 plugin. Automated package checks run in CI on Ubuntu and macOS; host readiness requires a separate current-session observation.
