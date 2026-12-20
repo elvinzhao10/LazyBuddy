@@ -70,11 +70,14 @@ jobs:
             exit 1
           fi
           bash "$archive_root/lazybuddy-plugin/tests/publication-regression.sh"
+          shasum -a 256 "$asset_name" > SHA256SUMS
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: release-package-${{ env.RELEASE_TAG }}
-          path: lazybuddy-${{ env.RELEASE_TAG }}.tar.gz
+          path: |
+            lazybuddy-${{ env.RELEASE_TAG }}.tar.gz
+            SHA256SUMS
           if-no-files-found: error
 
   publish:
@@ -101,14 +104,29 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           asset_name="lazybuddy-${RELEASE_TAG}.tar.gz"
+          sha256sum -c SHA256SUMS
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            if gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name' | grep -Fxq "$asset_name"; then
-              echo "Release $RELEASE_TAG already contains $asset_name; leaving it unchanged."
+            assets="$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name')"
+            verify_root="$(mktemp -d "$RUNNER_TEMP/lazybuddy-release-check.XXXXXX")"
+            if grep -Fxq "$asset_name" <<<"$assets"; then
+              gh release download "$RELEASE_TAG" --pattern "$asset_name" --dir "$verify_root"
             else
+              cp "$asset_name" "$verify_root/"
+            fi
+            if grep -Fxq SHA256SUMS <<<"$assets"; then
+              gh release download "$RELEASE_TAG" --pattern SHA256SUMS --dir "$verify_root"
+              (cd "$verify_root" && sha256sum -c SHA256SUMS)
+            else
+              (cd "$verify_root" && sha256sum "$asset_name" > SHA256SUMS)
+            fi
+            if ! grep -Fxq "$asset_name" <<<"$assets"; then
               gh release upload "$RELEASE_TAG" "$asset_name"
             fi
+            if ! grep -Fxq SHA256SUMS <<<"$assets"; then
+              gh release upload "$RELEASE_TAG" "$verify_root/SHA256SUMS"
+            fi
           else
-            gh release create "$RELEASE_TAG" "$asset_name" \
+            gh release create "$RELEASE_TAG" "$asset_name" SHA256SUMS \
               --verify-tag \
               --notes-file RELEASE_NOTES.md \
               --title "LazyBuddy $RELEASE_TAG"

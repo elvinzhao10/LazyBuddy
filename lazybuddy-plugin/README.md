@@ -1,7 +1,7 @@
 # LazyBuddy
 
 
-**LazySeries 2.0.0 native project integration.**
+**LazyBuddy 2.0.1 native project integration.**
 
 Use your existing assistant for research, analysis, engineering and project delivery. The package connects native capabilities to shared project guidance and visual progress.
 

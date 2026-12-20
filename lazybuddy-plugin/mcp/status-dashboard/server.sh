@@ -222,9 +222,9 @@ case "$METHOD" in
     if [ -f "$SCRIPT_DIR/dashboard-launcher.html" ] && supports_dashboard_app; then
       DASHBOARD_APP_ENABLED=1
       DASHBOARD_APP_TOOL=',{"name":"open_dashboard","description":"Open a local dashboard launcher for a project or run.","inputSchema":{"type":"object","properties":{"project_id":{"type":"string"},"run_id":{"type":"string"}},"required":["project_id"],"additionalProperties":false},"_meta":{"ui":{"resourceUri":"'"$DASHBOARD_APP_URI"'"}}}'
-      reply '{"protocolVersion":"2024-11-05","capabilities":{"tools":{},"resources":{},"extensions":{"io.modelcontextprotocol/ui":{"mimeTypes":["text/html;profile=mcp-app"]}}},"serverInfo":{"name":"status-dashboard","version":"2.0.0"}}'
+      reply '{"protocolVersion":"2024-11-05","capabilities":{"tools":{},"resources":{},"extensions":{"io.modelcontextprotocol/ui":{"mimeTypes":["text/html;profile=mcp-app"]}}},"serverInfo":{"name":"status-dashboard","version":"2.0.1"}}'
     else
-      reply '{"protocolVersion":"2024-11-05","capabilities":{"tools":{}},"serverInfo":{"name":"status-dashboard","version":"2.0.0"}}'
+      reply '{"protocolVersion":"2024-11-05","capabilities":{"tools":{}},"serverInfo":{"name":"status-dashboard","version":"2.0.1"}}'
     fi
     ;;
   resources/list)

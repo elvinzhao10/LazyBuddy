@@ -1,6 +1,6 @@
 # Host routes
 
-## 2.0.0 installation and upgrade checklist
+## 2.0.1 installation and upgrade checklist
 
 1. Select the supported route for your installed CodeBuddy and WorkBuddy client. Use official host documentation for account configuration.
 2. Select an explicitly supplied checksummed local candidate, or an immutable published release. Keep the previous package and its receipt for recovery.
@@ -13,7 +13,7 @@
 ## Native route and host status
 
 This guide describes the native route boundary for `codebuddy-cli`,
-`codebuddy-ide`, and `workbuddy`; the current package version is v2.0.0.
+`codebuddy-ide`, and `workbuddy`; the current package version is v2.0.1.
 Marketplace is the default full-plugin route for CodeBuddy IDE and WorkBuddy.
 The manual Skills/MCP route is recovery-only and mutually exclusive with a
 full-plugin route for one project.
