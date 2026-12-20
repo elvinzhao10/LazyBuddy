@@ -1,6 +1,5 @@
 # LazyBuddy
 
-[![Current release v2.0.0](https://img.shields.io/badge/release-2.0.0-0d9488)](https://github.com/elvinzhao10/LazyBuddy/releases/tag/v2.0.0)
 
 **LazySeries 2.0.0 native project integration.**
 
