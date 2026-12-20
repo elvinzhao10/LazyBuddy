@@ -257,6 +257,7 @@ export async function buildArtifactIndex(root, options = {}) {
       entry.registered = { id: record.id, type: record.type, producer: record.producer,
         path: record.path, sha256: record.sha256 ?? null, registered_by: record.registered_by,
         registered_at: record.registered_at };
+      if (record.plan_id !== undefined) entry.registered.plan_id = record.plan_id;
       entry.type = record.type;
       entry.producer = record.producer;
       if (record.sha256) entry.expected_sha256 ??= record.sha256;
@@ -352,7 +353,7 @@ export async function buildArtifactIndex(root, options = {}) {
     }
     for (const entry of entries.values()) {
       entry.applicability.project_revision = snapshot.revision ?? null;
-      const planIds = planIdsByRun.get(entry.applicability.run_id) ?? [];
+      const planIds = uniqueSorted([...(planIdsByRun.get(entry.applicability.run_id) ?? []), entry.registered?.plan_id]);
       entry.applicability.plan_ids = planIds;
       entry.applicability.feature_ids = uniqueSorted(planIds.flatMap(planId => featuresByPlan.get(planId) ?? []));
     }

@@ -1,19 +1,46 @@
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
+import { isArtifactPreviewRequest } from '../project/artifacts/registered-preview.mjs';
 import { authorityFor } from './service-adapter.mjs';
 import { parseContract } from './contracts/parse.mjs';
 import { authentication, checkRequest, readBody } from './service-auth.mjs';
 import { capture, decodeCursor, evidence } from './service-snapshot.mjs';
-import { safeRead, ServiceError } from './service-files.mjs';
+import { hash, safeRead, ServiceError } from './service-files.mjs';
 
 const assetManifest = JSON.parse(readFileSync(new URL('./ui/asset-manifest.json', import.meta.url), 'utf8'));
 const assets = new Map(assetManifest.assets.map(asset => [asset.route, [asset.file, asset.type]]));
 const security = { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer',
   'content-security-policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'", connection: 'close' };
-function send(response, value, status = 200) {
+async function sendProject(response, request, value, readTelemetry) {
+  const view = request.headers['x-dashboard-project-view'];
+  if (view !== 'overview' && view !== 'poll') return send(response, value);
+  const { project } = value;
+  const sources = project.sources.map(source => ({
+    ...source, observation: { ...source.observation, observed_at: undefined },
+  }));
+  const stable = { ...value, project: { ...project, sources } };
+  const validator = request.headers['if-none-match'] ?? '';
+  if (view === 'poll') return send(response, stable, 200, validator);
+  let telemetry;
+  try { telemetry = await readTelemetry(); }
+  catch (error) { telemetry = { unavailable: true, code: projectFailure(error)?.code ?? 'TELEMETRY_READ_FAILED' }; }
+  try { return send(response, { ...stable, telemetry: telemetry ? { ...telemetry, observed_at: undefined } : telemetry }, 200, validator); }
+  catch (error) {
+    if (error?.code !== 'RESPONSE_LIMIT') throw error;
+    return send(response, value);
+  }
+}
+function send(response, value, status = 200, ifNoneMatch) {
   const bytes = Buffer.isBuffer(value) ? value : Buffer.from(JSON.stringify(value));
   if (bytes.length > 8 * 1024 * 1024) throw new ServiceError('RESPONSE_LIMIT', 503);
-  response.writeHead(status, { ...security, 'content-type': 'application/json', 'content-length': bytes.length });
+  const etag = ifNoneMatch === undefined ? null : '"' + hash(bytes) + '"';
+  if (etag && (ifNoneMatch === '*' || ifNoneMatch.split(',').some(candidate => candidate.trim().replace(/^W\//, '') === etag))) {
+    response.writeHead(304, { ...security, etag });
+    response.end();
+    return;
+  }
+  response.writeHead(status, { ...security, ...(etag ? { etag } : {}),
+    'content-type': 'application/json', 'content-length': bytes.length });
   response.end(bytes);
 }
 function projectFailure(error) {
@@ -37,9 +64,10 @@ export async function listen(options, control) {
       if (closing || active >= 8) throw new ServiceError('SERVICE_BUSY', 503);
       active += 1;
       try {
-        if (request.method === 'GET' && assets.has(request.url)) {
+        const asset = request.url?.startsWith('/?') ? '/' : request.url;
+        if (request.method === 'GET' && assets.has(asset)) {
           if (!options.assetRoot) throw new ServiceError('UI_UNAVAILABLE', 503);
-          const [name, type] = assets.get(request.url); const bytes = await safeRead(options.assetRoot, name, 1024 * 1024);
+          const [name, type] = assets.get(asset); const bytes = await safeRead(options.assetRoot, name, 1024 * 1024);
           response.writeHead(200, { ...security, 'content-type': type, 'content-length': bytes.length }); response.end(bytes); return;
         }
         if (request.method === 'POST' && request.url === '/api/session') {
@@ -62,7 +90,11 @@ export async function listen(options, control) {
           return;
         }
         if (request.method === 'GET' && request.url === '/api/project') {
-          try { send(response, { project: await authorityFor(options).readProject(options, actor) }); }
+          try {
+            const authority = authorityFor(options);
+            const project = await authority.readProject(options, actor);
+            await sendProject(response, request, { project }, () => authority.readProjectTelemetry(options, actor, project));
+          }
           catch (error) { throw projectFailure(error); }
           return;
         }
@@ -132,19 +164,15 @@ export async function listen(options, control) {
         }
         if (request.method === 'POST' && request.url === '/api/project/evidence/preview') {
           const requestBody = await readBody(request);
-          if (!requestBody || typeof requestBody !== 'object' || Array.isArray(requestBody)
-            || Object.keys(requestBody).length !== 1
-            || typeof requestBody.artifact_id !== 'string'
-            || !/^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,255}$/.test(requestBody.artifact_id)) {
-            throw new ServiceError('INVALID_ARTIFACT_ID');
-          }
-          try { send(response, await authorityFor(options).readProjectEvidencePreview(options, actor, requestBody.artifact_id)); }
+          if (!isArtifactPreviewRequest(requestBody)) throw new ServiceError('INVALID_ARTIFACT_ID');
+          try { send(response, await authorityFor(options).readProjectEvidencePreview(options, actor, requestBody)); }
           catch (error) { throw projectFailure(error); }
           return;
         }
         if (request.method === 'GET' && ['/api/snapshot', '/api/updates'].includes(request.url)) {
           if (options.runId === null) throw new ServiceError('RUN_NOT_BOUND', 409);
-          send(response, await capture(options, decodeCursor(request.headers['x-dashboard-cursor']))); return;
+          send(response, await capture(options, decodeCursor(request.headers['x-dashboard-cursor'])), 200,
+            request.headers['if-none-match'] ?? ''); return;
         }
         if (request.method === 'GET' && /^\/api\/evidence\/[a-f0-9]{64}$/.test(request.url)) {
           if (options.runId === null) throw new ServiceError('RUN_NOT_BOUND', 409);
@@ -179,7 +207,19 @@ export async function listen(options, control) {
   server.maxConnections = 32; server.headersTimeout = 3000; server.requestTimeout = 3000; server.keepAliveTimeout = 1;
   server.on('connection', socket => { sockets.add(socket); socket.setTimeout(5000, () => socket.destroy()); socket.on('close', () => sockets.delete(socket)); });
   server.on('clientError', (_error, socket) => { socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n'); });
-  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(options.port, '127.0.0.1', resolve); });
+  const bind = port => new Promise((resolve, reject) => {
+    const onError = error => { server.off('listening', onListening); reject(error); };
+    const onListening = () => { server.off('error', onError); resolve(); };
+    server.once('error', onError);
+    server.once('listening', onListening);
+    server.listen(port, '127.0.0.1');
+  });
+  try {
+    await bind(options.recoveryPort ?? options.port);
+  } catch (error) {
+    if (options.recoveryPort === undefined || error.code !== 'EADDRINUSE') throw error;
+    await bind(options.port);
+  }
   origin = `http://127.0.0.1:${server.address().port}`;
   control.identity.port = server.address().port;
   async function close() {

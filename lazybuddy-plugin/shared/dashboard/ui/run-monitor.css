@@ -30,3 +30,16 @@
 @container (max-width: 42rem) { .monitor-efficiency .monitor-charts { grid-template-columns: minmax(0,1fr); } }
 .monitor-empty { padding-block: var(--space-2); }
 .run-monitor summary { min-block-size: var(--density-control); align-content: center; cursor: pointer; }
+
+
+.run-monitor.run-monitor-empty {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  padding-block: var(--s2);
+  border-block-end: var(--line) solid var(--hairline);
+}
+.run-monitor-empty .monitor-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--s2); }
+.run-monitor-empty button { background: transparent; border-color: var(--hairline); }

@@ -1,52 +1,41 @@
 import { normalizeUsage } from '../../project/usage-accounting.mjs';
 
-const identifier = value => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:@/+-]{0,159}$/.test(value)
-  && !/^sk-[A-Za-z0-9_-]{20,}$/.test(value) ? value : null;
-const time = value => typeof value === 'string' && Number.isFinite(Date.parse(value)) ? new Date(value).toISOString() : null;
+import { recentRuntimeTrace, traceIdentifier as identifier } from '../ui/runtime-trace.mjs';
+
+const timestamp = value => typeof value === 'string' ? Date.parse(value) : NaN;
 const tokens = values => Number.isSafeInteger(values.total_tokens) ? values.total_tokens
   : Number.isSafeInteger(values.input_tokens) && Number.isSafeInteger(values.output_tokens)
     && Number.isSafeInteger(values.input_tokens + values.output_tokens) ? values.input_tokens + values.output_tokens : null;
 
 function monitor(run, usage, records) {
   const observations = run?.observations ?? [];
-  const trace = [];
-  for (const observation of observations) {
-    const payload = observation.payload ?? {};
-    const eventName = String(observation.event ?? '').replaceAll('_', '-');
-    const explicit = payload.runtime_trace;
-    const value = explicit && typeof explicit === 'object' ? explicit : payload;
-    let kind = explicit?.kind;
-    if (!kind && /tool-use/.test(eventName)) kind = value.server_name || /^mcp__/.test(value.tool_name ?? value.tool ?? '') ? 'mcp' : 'tool';
-    if (!kind && /subagent-(start|stop)/.test(eventName)) kind = 'agent';
-    if (!kind && /config-change|instructions-loaded/.test(eventName)) kind = 'settings';
-    if (!kind && /^(stop-failure|context-compacted|pre-compact|session-start)$/.test(eventName)) kind = 'hook';
-    if (!kind && observation.provenance?.kind === 'hook') kind = 'hook';
-    if (!['tool', 'mcp', 'agent', 'skill', 'hook', 'settings'].includes(kind)) continue;
-    trace.push({ kind, name: identifier(value.name ?? value.tool_name ?? value.tool ?? value.agent_type ?? value.agent_id ?? value.source) ?? identifier(observation.event) ?? 'unreported',
-      task_id: identifier(value.task_id), attempt_id: identifier(value.attempt_id), worker_id: identifier(value.worker_id ?? value.agent_id),
-      server: identifier(value.server_name), model: identifier(value.model), settings_profile: identifier(value.settings_profile),
-      status: ['completed', 'failed', 'cancelled', 'started'].includes(value.status) ? value.status : /failure|denied/.test(observation.event) ? 'failed' : 'recorded',
-      duration_ms: Number.isSafeInteger(value.duration_ms) && value.duration_ms >= 0 ? value.duration_ms : null,
-      at: time(observation.provenance?.timestamp), event: identifier(observation.event),
-      source_id: identifier(observation.provenance?.source_id), source_event_id: identifier(observation.provenance?.source_event_id),
-      line: Number.isSafeInteger(observation.provenance?.line) ? observation.provenance.line : null });
+  const trace = recentRuntimeTrace(observations);
+  const points = [];
+  let start = Infinity;
+  let end = -Infinity;
+  function addPoint(at, events, tokens) {
+    if (!Number.isFinite(at)) return;
+    points.push({ at, events, tokens });
+    start = Math.min(start, at);
+    end = Math.max(end, at);
   }
-  const points = observations.map(entry => time(entry.provenance?.timestamp)).filter(Boolean).map(at => ({ at, events: 1, tokens: null }));
+  for (const observation of observations) addPoint(timestamp(observation.provenance?.timestamp), 1, null);
   const byRecord = new Map(records.map(record => [`${record.request_id}\u0000${record.id}`, record]));
   for (const request of usage?.requests ?? []) {
-    const at = request.source_record_ids.map(id => time(byRecord.get(`${request.request_id}\u0000${id}`)?.observed_at)).filter(Boolean).sort().at(-1);
-    if (at) points.push({ at, events: 0, tokens: tokens(request.usage) });
+    let latest = -Infinity;
+    for (const id of request.source_record_ids) {
+      const at = timestamp(byRecord.get(`${request.request_id}\u0000${id}`)?.observed_at);
+      if (Number.isFinite(at)) latest = Math.max(latest, at);
+    }
+    addPoint(latest, 0, tokens(request.usage));
   }
-  const sorted = points.sort((a, b) => a.at.localeCompare(b.at));
-  const start = sorted.length ? Date.parse(sorted[0].at) : null;
-  const end = sorted.length ? Date.parse(sorted.at(-1).at) : null;
   const bins = [];
-  if (start !== null) {
+  if (points.length) {
     const step = Math.max(60000, Math.ceil((end - start + 1) / 24 / 60000) * 60000);
     for (let at = start; at <= end; at += step) bins.push({ at: new Date(at).toISOString(), events: 0, tokens: null });
     const overflowed = new Set();
-    for (const point of sorted) {
-      const bin = bins[Math.min(bins.length - 1, Math.floor((Date.parse(point.at) - start) / step))];
+    for (const point of points) {
+      const bin = bins[Math.min(bins.length - 1, Math.floor((point.at - start) / step))];
       bin.events += point.events;
       if (point.tokens !== null && !overflowed.has(bin)) {
         bin.tokens = (bin.tokens ?? 0) + point.tokens;
@@ -61,9 +50,9 @@ function monitor(run, usage, records) {
     count: tasks.filter(task => task.execution === state).length })),
     progress: { finished: completed, total: tasks.length, verified: required.filter(item => item.verification === 'verified').length,
       required: required.length, blocked: tasks.filter(task => task.blocker).length },
-    bins, window: start === null ? null : { start: new Date(start).toISOString(), end: new Date(end).toISOString() },
-    trace: trace.slice(-200).reverse(), trace_total: trace.length,
-    latest_event_at: sorted.at(-1)?.at ?? null,
+    bins, window: points.length ? { start: new Date(start).toISOString(), end: new Date(end).toISOString() } : null,
+    ...trace,
+    latest_event_at: points.length ? new Date(end).toISOString() : null,
     tasks: tasks.slice(0, 200).map(task => ({ id: task.id, title: task.title, execution: task.execution, verification: task.verification,
       blocker: Boolean(task.blocker), attempts: task.attempts?.length ?? 0, evidence: (task.attempts ?? []).reduce((sum, attempt) => sum + (attempt.evidence?.length ?? 0), 0) })),
     tasks_total: tasks.length };

@@ -12,8 +12,7 @@ tools:
 disallowedTools:
   - Agent
   - Bash
-skills:
-  - librarian
+skills: []
 memory: project
 ---
 

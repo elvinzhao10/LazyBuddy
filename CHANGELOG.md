@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.0.0] — Release candidate
+
+- Visual project workspace for engineering, research and operations.
+- Adaptive native collaboration with structured, editable visualizations.
+- Updated setup, onboarding and release documentation.
+
+## [1.4.2] — Release candidate
+
+- Refined visual Canvas with editable metrics and multi-series trends.
+- Adaptive native collaboration and scoped verification; bounded worker observations.
+- Local release candidates pending publication.
+
 ## [1.4.1] — 2026-11-01
 
 Prepare the combined verification/history/scale release, align package/runtime versions, document current native app routes and preserve deferred live acceptance. CodeBuddy uses its native marketplace/plugin manifests. WorkBuddy full-plugin behavior remains build-specific; its recovery route is Skills plus manually configured MCP. Do not equate the two applications.

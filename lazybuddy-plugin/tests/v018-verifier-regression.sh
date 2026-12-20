@@ -829,7 +829,7 @@ with open(path, "w", encoding="utf-8") as handle:
     json.dump(manifest, handle)
 PY
 if LAZYBUDDY_DOCTOR_HOST=workbuddy CODEBUDDY_PLUGIN_ROOT="$TMP/custom-skills-plugin" bash "$TMP/custom-skills-plugin/scripts/lazybuddy-plugin-doctor.sh" >"$TMP/doctor-custom-skills.out" 2>"$TMP/doctor-custom-skills.err" \
-    && grep -q '\[INFO\] CodeBuddy skills: declared: 14 skill(s)' "$TMP/doctor-custom-skills.out"; then
+    && grep -q '\[INFO\] CodeBuddy skills: declared: 15 skill(s)' "$TMP/doctor-custom-skills.out"; then
     pass "doctor accepts a valid declared CodeBuddy skills directory"
 else
     fail "doctor valid declared CodeBuddy skills classification"

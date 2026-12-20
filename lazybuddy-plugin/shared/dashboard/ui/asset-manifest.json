@@ -52,6 +52,26 @@
       "type": "text/javascript"
     },
     {
+      "route": "/plan-activity.mjs",
+      "file": "plan-activity.mjs",
+      "type": "text/javascript"
+    },
+    {
+      "route": "/decision-link.mjs",
+      "file": "decision-link.mjs",
+      "type": "text/javascript"
+    },
+    {
+      "route": "/plan-widgets.mjs",
+      "file": "plan-widgets.mjs",
+      "type": "text/javascript"
+    },
+    {
+      "route": "/plans.css",
+      "file": "plans.css",
+      "type": "text/css"
+    },
+    {
       "route": "/execution-destination.mjs",
       "file": "execution-destination.mjs",
       "type": "text/javascript"
@@ -84,6 +104,26 @@
     {
       "route": "/live-execution-model.mjs",
       "file": "live-execution-model.mjs",
+      "type": "text/javascript"
+    },
+    {
+      "route": "/swarm-model.mjs",
+      "file": "swarm-model.mjs",
+      "type": "text/javascript"
+    },
+    {
+      "route": "/swarm-view.mjs",
+      "file": "swarm-view.mjs",
+      "type": "text/javascript"
+    },
+    {
+      "route": "/runtime-trace.mjs",
+      "file": "runtime-trace.mjs",
+      "type": "text/javascript"
+    },
+    {
+      "route": "/workflow.mjs",
+      "file": "workflow.mjs",
       "type": "text/javascript"
     },
     {
@@ -134,6 +174,16 @@
     {
       "route": "/editor-views.mjs",
       "file": "editor-views.mjs",
+      "type": "text/javascript"
+    },
+    {
+      "route": "/widget-form.mjs",
+      "file": "widget-form.mjs",
+      "type": "text/javascript"
+    },
+    {
+      "route": "/work-board.mjs",
+      "file": "work-board.mjs",
       "type": "text/javascript"
     },
     {
@@ -274,6 +324,11 @@
     {
       "route": "/checkpoint-view.mjs",
       "file": "checkpoint-view.mjs",
+      "type": "text/javascript"
+    },
+    {
+      "route": "/visualization-sdk.mjs",
+      "file": "visualization-sdk.mjs",
       "type": "text/javascript"
     }
   ]

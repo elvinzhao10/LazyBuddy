@@ -9,6 +9,7 @@ globalThis.CSS = { escape: value => String(value).replace(/[^A-Za-z0-9_-]/g, '\\
 const { createLiveProjectViews } = await import('../ui/project-live-views.mjs');
 const { createProjectShell } = await import('../ui/project-shell.mjs');
 const { overviewBundle } = await import('../ui/live-project-adapter.mjs');
+const { createPlansView } = await import('../ui/plans-destination.mjs');
 
 const project = {
   schema_version: 1, project_id: 'project:live', runtime: 'LazyBuddy', repository_key: 'repo:live',
@@ -38,6 +39,39 @@ const project = {
 };
 
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+
+test('workflow uses only the exact linked run, updates in place and opens its selected task', async () => {
+  const snapshot = structuredClone(project);
+  const workflow = { type: 'workflow', title: 'Field handover',
+    steps: [{ id: 'prepare', label: 'Prepare handover', task_id: 'task:handover' }] };
+  snapshot.plans[0].text = '# Work\n\n```plan-widget\n' + JSON.stringify(workflow) + '\n```\n';
+  const opened = [];
+  const planView = createPlansView(snapshot, { adapter: {}, onOpenRun: next => opened.push(next) });
+  document.body.append(planView.element);
+  await planView.open('plan:live');
+  const task = { id: 'task:handover', title: 'Prepare handover', execution: 'running', verification: 'unverified' };
+  const run = { run_id: 'run-live', project_id: 'project:live', freshness: 'snapshot', tasks: [task] };
+  const find = () => planView.element.querySelector('.workflow-inspect');
+  planView.updateRun({ ...run, project_id: 'project:foreign' });
+  assert.equal(find(), null);
+  planView.updateRun({ ...run, run_id: 'run:foreign' });
+  assert.equal(find(), null);
+  planView.updateRun({ ...run, freshness: 'resync_required' });
+  assert.equal(find(), null);
+
+  planView.updateRun(run);
+  const inspect = find();
+  assert.ok(inspect);
+  inspect.focus();
+  planView.updateRun({ ...run, tasks: [{ ...task, execution: 'finished' }] });
+  assert.equal(find(), inspect);
+  assert.equal(document.activeElement, inspect);
+  inspect.click();
+  assert.deepEqual(opened, [{ planId: 'plan:live', runId: 'run-live', nativeProjectId: 'project:live', taskId: 'task:handover' }]);
+  planView.updateRun(null);
+  assert.equal(find(), null);
+  planView.element.remove();
+});
 
 test('research search and capture drafts survive polls; revision-checked failure retains the draft and success preserves newer edits', async () => {
   let received; let accept;
@@ -81,11 +115,11 @@ test('research can register a captured source hash and keeps web references iner
   assert.equal(link.href, 'https://example.org/research'); assert.equal(link.rel, 'noopener noreferrer');
 });
 
-function browsingFixture(source) {
+function browsingFixture(source, extraPlans = [], routes = {}) {
   const second = { ...project.plans[0], id: 'plan:archive', title: 'Archived delivery', declared_lifecycle: 'completed',
     source: { source_id: 'source:research', sha256: 'c'.repeat(64), anchor_id: 'document' } };
-  const snapshot = { ...project, plans: [...project.plans, second] };
-  const live = createLiveProjectViews({ project: snapshot, adapter: {
+  const snapshot = { ...project, plans: [...project.plans, second, ...extraPlans] };
+  const live = createLiveProjectViews({ project: snapshot, ...routes, adapter: {
     source: source ?? (async id => ({ path: id, content: `# Original ${id}` })),
     command: async () => { throw new Error('not used'); },
     assessTransition: async () => ({ allowed: false, reasons: [] }),
@@ -94,10 +128,72 @@ function browsingFixture(source) {
   return { live, snapshot, plans: live.views.plans.element };
 }
 
+test('Plans opens the first document only when the destination is activated', async () => {
+  const reads = [];
+  const { live, plans, snapshot } = browsingFixture(async id => {
+    reads.push(id);
+    return { path: id, content: '# Original' };
+  });
+  live.update({ ...snapshot, revision: 4 });
+  await tick();
+  assert.deepEqual(reads, []);
+  await live.views.plans.activate();
+  assert.equal(reads.length, 1);
+  assert.ok(plans.querySelector('[data-testid="document-view"]'));
+  await live.views.plans.activate();
+  assert.equal(reads.length, 1);
+});
+
+test('compact plan selection defers the first source read and returns to the same filtered index', async () => {
+  const Observer = globalThis.ResizeObserver;
+  let disconnected = false;
+  globalThis.ResizeObserver = class {
+    observe() {}
+    disconnect() { disconnected = true; }
+  };
+  try {
+    const reads = [];
+    let route = 'plans';
+    const { live, plans } = browsingFixture(async id => {
+      reads.push(id);
+      return { path: id, content: '# Original' };
+    }, [], {
+      onOpenPlan(id) { route = id; live.views.plans.open(id); },
+      onReturnToPlans(fromList) {
+        assert.equal(fromList, true);
+        route = 'plans';
+        live.views.plans.activate();
+      },
+    });
+    plans.querySelector('.plan-detail').getClientRects = () => plans.dataset.panel === 'index' ? [] : [{}];
+    await live.views.plans.activate();
+    assert.deepEqual(reads, []);
+    const search = plans.querySelector('.plan-search');
+    search.value = 'Archived';
+    search.dispatchEvent({ type: 'input' });
+    plans.querySelector('[data-plan-status="completed"]').click();
+    plans.querySelector('[data-plan-id="plan:archive"]').click();
+    await tick();
+    assert.equal(route, 'plan:archive');
+    assert.deepEqual(reads, ['source:research']);
+    assert.equal(disconnected, true);
+    assert.equal(plans.dataset.panel, 'detail');
+    plans.querySelector('.plan-back').click();
+    assert.equal(route, 'plans');
+    assert.equal(plans.dataset.panel, 'index');
+    assert.equal(search.value, 'Archived');
+    assert.equal(plans.querySelector('[data-plan-status="completed"]').getAttribute('aria-pressed'), 'true');
+    assert.equal(document.activeElement.dataset.planId, 'plan:archive');
+  } finally {
+    globalThis.ResizeObserver = Observer;
+  }
+});
+
 test('plan filters search native title, id and source path while retaining the selected document and input focus through polling', async () => {
-  const { live, snapshot, plans } = browsingFixture(); await tick();
+  const { live, snapshot, plans } = browsingFixture(); await live.views.plans.activate();
   const search = plans.querySelector('input[type="search"]');
-  const lifecycle = plans.querySelector('select');
+  const active = plans.querySelector('[data-plan-status="active"]');
+  const all = plans.querySelector('[data-plan-status="all"]');
   const count = plans.querySelector('[role="status"]');
   const original = plans.querySelector('[data-testid="document-view"]');
   const resultIds = () => [...plans.querySelectorAll('[data-plan-id]')].map(control => control.dataset.planId);
@@ -106,15 +202,47 @@ test('plan filters search native title, id and source path while retaining the s
     assert.deepEqual(resultIds(), ['plan:archive']); assert.equal(count.textContent, '1 of 2 plans');
     assert.equal(plans.querySelector('[data-testid="document-view"]'), original);
   }
-  lifecycle.value = 'active'; lifecycle.dispatchEvent({ type: 'change' });
+  assert.equal(all.getAttribute('aria-label'), 'All, 1 plan');
+  assert.equal(active.getAttribute('aria-label'), 'Active, 0 plans');
+  assert.ok(plans.querySelector('.plan-row-path'), 'a source-only match tells the user why the plan surfaced');
+  active.click();
   assert.equal(resultIds().length, 0); assert.match(plans.textContent, /No plans match/);
   search.focus(); live.update({ ...snapshot, revision: 4 }); await tick();
   assert.equal(plans.querySelector('input[type="search"]'), search);
   assert.equal(document.activeElement, search); assert.equal(search.value, 'research/live.md');
-  assert.equal(lifecycle.value, 'active'); assert.equal(plans.querySelector('[data-testid="document-view"]'), original);
-  const clear = plans.querySelector('.plan-filters button'); clear.click();
+  assert.equal(active.getAttribute('aria-pressed'), 'true'); assert.equal(plans.querySelector('[data-testid="document-view"]'), original);
+  const order = plans.querySelector('.plan-order');
+  order.value = 'title'; order.dispatchEvent({ type: 'change' });
+  all.click();
+  assert.equal(all.getAttribute('aria-pressed'), 'true'); assert.equal(order.value, 'title');
+  assert.deepEqual(resultIds(), ['plan:archive']);
+  const clear = plans.querySelector('.plan-clear-filters'); clear.click();
   assert.deepEqual(resultIds(), ['plan:live', 'plan:archive']); assert.equal(document.activeElement, search);
   assert.equal(clear.hidden, true);
+  assert.equal(plans.querySelector('.plan-row-path'), null, 'unfiltered rows keep file paths in the reader');
+});
+
+test('a plan opened outside the visible result batch is revealed while its search and lifecycle filter stay active', async () => {
+  const extraPlans = Array.from({ length: 27 }, (_, index) => ({
+    ...project.plans[0], id: `plan:extra-${index}`, title: `Delivery ${index}`,
+  }));
+  const { live, plans } = browsingFixture(undefined, extraPlans); await tick();
+  const search = plans.querySelector('input[type="search"]');
+  search.value = 'Delivery'; search.dispatchEvent({ type: 'input' });
+  const active = plans.querySelector('[data-plan-status="active"]');
+  active.click();
+  assert.equal(plans.querySelectorAll('[data-plan-id]').length, 25);
+  search.focus();
+  await live.views.plans.open('plan:extra-26');
+  const selected = plans.querySelector('[data-plan-id="plan:extra-26"]');
+  assert.equal(selected.getAttribute('aria-pressed'), 'true');
+  assert.equal(selected.dataset.revealed, 'true');
+  assert.equal(plans.querySelectorAll('[data-plan-id]').length, 26);
+  assert.equal(document.activeElement, search);
+  assert.equal(search.value, 'Delivery'); assert.equal(active.getAttribute('aria-pressed'), 'true');
+  await live.views.plans.open('plan:archive');
+  assert.equal(plans.querySelector('[data-plan-id="plan:archive"]'), null);
+  assert.match(plans.querySelector('.plan-detail').textContent, /Archived delivery/);
 });
 
 test('source responses never steal focus or replace a newer cached plan selection', async () => {
@@ -138,11 +266,11 @@ test('source responses never steal focus or replace a newer cached plan selectio
 
 test('a failed registered source read can retry in place and clears busy feedback on success', async () => {
   let calls = 0;
-  const { plans } = browsingFixture(async id => {
+  const { live, plans } = browsingFixture(async id => {
     calls += 1; if (calls === 1) throw new Error('Temporarily missing');
     return { path: id, content: '# Recovered original' };
   });
-  await tick();
+  await live.views.plans.activate();
   assert.match(plans.textContent, /Temporarily missing/);
   const retry = plans.querySelector('[data-action="retry-plan-source"]'); assert.ok(retry); retry.click();
   await tick();
@@ -159,6 +287,244 @@ test('project summary figures refresh from the current native projection', async
   assert.deepEqual([...summary.querySelectorAll('strong')].map(value => value.textContent), ['7', '0', '0', '0', '2']);
 });
 
+test('plan widgets use the accepted plan, keep authored text inert, and preserve the original document', async () => {
+  let reads = 0;
+  const text = [
+    '## Validation', '- [x] Inspect the sample', '- [ ] Record findings', '',
+    '```plan-widget', '{"type":"note","title":"Review","text":"<iframe src=example>"}', '```', '',
+    '```plan-widget', '{"type":"milestones","title":"Impossible dates","items":[{"text":"Bad","date":"2026-02-31"}]}', '```',
+  ].join('\n');
+  const plan = { ...project.plans[0], text, registered_at: '2026-10-10T12:00:00.000Z' };
+  const live = createLiveProjectViews({ project: { ...project, project_id: 'project:widgets', repository_key: 'repo:widgets', plans: [plan] }, adapter: {
+    source: async () => { reads += 1; return { path: 'working.md', content: '# Current source\n\nWorking draft.' }; },
+  } });
+  const plans = live.views.plans;
+  await plans.activate();
+  const summary = plans.element.querySelector('.plan-summary');
+  assert.equal(summary.hidden, false);
+  assert.match(summary.textContent, /1 of 2 marked/);
+  assert.match(summary.textContent, /<iframe src=example>/);
+  assert.equal(summary.querySelector('iframe'), null);
+  assert.doesNotMatch(summary.textContent, /Impossible dates/);
+  assert.match(summary.textContent, /Some blocks are unavailable/);
+  assert.equal(reads, 0, 'structured plans use the accepted projection without a source read');
+  const toolbar = plans.element.querySelector('.plan-source-toolbar');
+  toolbar.querySelector('[data-document-mode="source"]').click();
+  toolbar.querySelector('[data-document-mode="rendered"]').click();
+  toolbar.querySelector('[data-document-mode="source"]').click();
+  await tick();
+  assert.equal(reads, 1, 'mode changes share the in-flight source read');
+  assert.equal(summary.hidden, true);
+  assert.match(plans.element.querySelector('.document-source').textContent, /Working draft/);
+});
+
+test('trend data disclosure survives a fresh reader with the same stored plan', async t => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+  const saved = new Map();
+  Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: {
+    getItem: key => saved.get(key) ?? null, setItem: (key, value) => saved.set(key, value),
+  } });
+  t.after(() => previous ? Object.defineProperty(globalThis, 'sessionStorage', previous) : delete globalThis.sessionStorage);
+  const snapshot = { ...structuredClone(project), project_id: 'project:trend-reload', repository_key: 'repo:trend-reload' };
+  snapshot.plans[0].text = '# Review\n\n```plan-widget\n' + JSON.stringify({
+    type: 'trend', title: 'Coverage', unit: 'hours', labels: ['Mon', 'Tue'], series: [{ label: 'Actual', values: [20, 22] }],
+  }) + '\n```\n';
+  const first = createPlansView(snapshot, { adapter: {} });
+  document.body.append(first.element);
+  await first.open(snapshot.plans[0].id, { canvas: true });
+  const selector = first.element.querySelector('.plan-trend-period');
+  assert.equal(selector.value, 'Tue');
+  assert.equal(first.element.querySelector('.plan-trend-value').textContent, '22 hours');
+  selector.value = 'Mon';
+  selector.dispatchEvent({ type: 'change', bubbles: true });
+  assert.equal(first.element.querySelector('.plan-trend-value').textContent, '20 hours');
+  const data = first.element.querySelector('.plan-trend-data');
+  data.open = true; data.dispatchEvent({ type: 'toggle', bubbles: true });
+  assert.match(saved.get('lazyseries-plan-reader') ?? '', /dataOpen/);
+  const second = createPlansView(snapshot, { adapter: {} });
+  document.body.append(second.element);
+  await second.open(snapshot.plans[0].id, { canvas: true });
+  assert.equal(second.element.querySelector('.plan-trend-data').open, true, saved.get('lazyseries-plan-reader'));
+  assert.equal(second.element.querySelector('.plan-trend-period').value, 'Mon');
+  assert.equal(second.element.querySelector('.plan-trend-value').textContent, '20 hours');
+  first.element.remove(); second.element.remove();
+});
+
+test('long canvases expose a widget jump control that opens and focuses the target', async () => {
+  const snapshot = structuredClone(project);
+  snapshot.plans[0].text = '# Review\n\n' + ['Progress', 'Research', 'Schedule', 'Alternatives'].map(title =>
+    '```plan-widget\n' + JSON.stringify({ type: 'comparison', title, columns: ['Name', 'Value'], rows: [['A', 1]] }) + '\n```').join('\n\n');
+  const view = createPlansView(snapshot, { adapter: {} });
+  document.body.append(view.element);
+  await view.open('plan:live', { canvas: true });
+  const jump = view.element.querySelector('.plan-widget-jump');
+  const target = view.element.querySelectorAll('details.plan-widget').at(-1);
+  assert.equal(Boolean(target.open), false);
+  jump.value = '3'; jump.dispatchEvent({ type: 'change', bubbles: true });
+  assert.equal(target.open, true);
+  assert.equal(document.activeElement, target.querySelector('summary'));
+  assert.equal(jump.value, '');
+  view.element.remove();
+});
+
+test('mixed canvases filter by category, restore the filter and reveal a hidden jump target', async t => {
+  const saved = new Map();
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+  Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: {
+    getItem: key => saved.get(key), setItem: (key, value) => saved.set(key, String(value)),
+  } });
+  t.after(() => previous ? Object.defineProperty(globalThis, 'sessionStorage', previous) : delete globalThis.sessionStorage);
+  const snapshot = structuredClone(project);
+  const specs = [
+    { type: 'metrics', title: 'Capacity', items: [{ label: 'Hours', value: 24 }] },
+    { type: 'note', title: 'Constraints', text: 'Confirm the venue.' },
+    { type: 'progress', title: 'Actions', items: [{ text: 'Book room', checked: false }] },
+    { type: 'comparison', title: 'Options', columns: ['Name', 'Value'], rows: [['A', 1], ['B', 2]] },
+  ];
+  snapshot.plans[0].text = '# Review\n\n' + specs.map(spec => '```plan-widget\n' + JSON.stringify(spec) + '\n```').join('\n\n');
+  const view = createPlansView(snapshot, { adapter: {} });
+  document.body.append(view.element);
+  await view.open('plan:live', { canvas: true });
+  const insights = view.element.querySelector('[data-canvas-filter="insights"]');
+  assert.ok(insights);
+  insights.click();
+  assert.equal(insights.getAttribute('aria-pressed'), 'true');
+  assert.equal(view.element.querySelector('.plan-widget-note').hidden, true);
+  assert.equal(view.element.querySelector('.plan-widget-metrics').hidden, false);
+  const restored = createPlansView(snapshot, { adapter: {} });
+  document.body.append(restored.element);
+  await restored.open('plan:live', { canvas: true });
+  assert.equal(restored.element.querySelector('.plan-widget-note').hidden, true);
+  const jump = restored.element.querySelector('.plan-widget-jump');
+  jump.value = '1'; jump.dispatchEvent({ type: 'change', bubbles: true });
+  assert.equal(restored.element.querySelector('.plan-widget-note').hidden, false);
+  assert.equal(restored.element.querySelector('button[data-canvas-filter="all"]').getAttribute('aria-pressed'), 'true');
+  view.element.remove(); restored.element.remove();
+});
+
+test('direct Canvas focuses the reader, pairs only adjacent compact widgets and returns to plans', async () => {
+  const snapshot = structuredClone(project);
+  const specs = [
+    { type: 'metrics', title: 'Summary', items: [{ label: 'Total', value: 36 }] },
+    { type: 'trend', title: 'Progress', labels: ['A', 'B'], series: [{ label: 'Hours', values: [10, 16] }], unit: 'h' },
+    { type: 'decision', title: 'Choice', choices: [{ label: 'Proceed' }, { label: 'Hold' }], selected: 0 },
+    { type: 'comparison', title: 'Detailed costs', columns: ['Name', 'Value'], rows: [['A', 12], ['B', 24]] },
+    { type: 'workflow', title: 'Steps', steps: [{ id: 'first', label: 'Start' }, { id: 'second', label: 'Finish', depends_on: ['first'] }] },
+    { type: 'milestones', title: 'Dates', items: [{ text: 'Meet' }, { text: 'Deliver' }] },
+  ];
+  snapshot.plans[0].text = '# Review\n\n' + specs.map(spec => '```plan-widget\n' + JSON.stringify(spec) + '\n```').join('\n\n');
+  const view = createPlansView(snapshot, { adapter: {} });
+  document.body.append(view.element);
+  await view.open('plan:live', { canvas: true });
+  assert.equal(view.element.dataset.focusCanvas, 'true');
+  const tiles = [...view.element.querySelectorAll('[data-plan-widget-key]')];
+  assert.deepEqual(tiles.map(tile => Boolean(tile.dataset.paired)), [false, true, true, false, true, true]);
+  const work = view.element.querySelector('button[data-canvas-filter="work"]');
+  work.click();
+  assert.deepEqual(tiles.map(tile => Boolean(tile.dataset.paired)), [false, false, false, false, true, true]);
+  const refresh = structuredClone(snapshot);
+  refresh.plans[0].text += '\nUpdated'; refresh.plans[0].revision += 1;
+  view.update(refresh);
+  assert.equal(view.element.dataset.focusCanvas, 'true');
+  view.element.querySelector('.plan-back').click();
+  assert.equal(view.element.hasAttribute('data-focus-canvas'), false);
+  assert.equal(view.element.dataset.panel, 'index');
+  await view.open('plan:live', { canvas: true });
+  assert.equal(view.element.dataset.focusCanvas, 'true');
+  await view.open('plan:live');
+  assert.equal(view.element.hasAttribute('data-focus-canvas'), false);
+  view.element.remove();
+});
+
+test('plan reader keeps widget state across unrelated project updates and renders linked activity', async () => {
+  const initial = structuredClone(project);
+  initial.plans[0].text = '## Handoff\n\n- [ ] Confirm the hours.\n\n## Operations\n\n- [ ] Share the roster.';
+  let reads = 0;
+  const live = createLiveProjectViews({ project: initial, adapter: {
+    source: async () => { reads += 1; return { content: '# Handoff' }; },
+  } });
+  const plans = live.views.plans;
+  await plans.activate();
+  const original = plans.element.querySelector('.plan-summary');
+  original.querySelectorAll('details.plan-widget')[0].open = false;
+  const checklist = original.querySelectorAll('details.plan-widget')[1];
+  checklist.open = true;
+  const indexRow = plans.element.querySelector('[data-plan-id="plan:live"]');
+  const next = structuredClone(initial);
+  next.revision += 1;
+  next.artifacts[0].path = 'research/updated.md';
+  live.update(next);
+  assert.equal(plans.element.querySelector('.plan-summary'), original);
+  assert.equal(checklist.open, true);
+  assert.equal(plans.element.querySelector('[data-plan-id="plan:live"]'), indexRow);
+  const linked = structuredClone(next);
+  linked.revision += 1;
+  linked.observations.push({ id: 'observation:handoff', classification: 'progress', text: 'Operations reviewed the handoff.',
+    subject: { kind: 'run', id: 'run-live' }, observed_at: '2026-10-11T12:00:00.000Z', artifact_ids: [next.artifacts[0].id] });
+  live.update(linked);
+  assert.notEqual(plans.element.querySelector('.plan-summary'), original);
+  assert.deepEqual(plans.element.querySelectorAll('details.plan-widget').map(widget => widget.open), [false, true]);
+  assert.equal(plans.element.querySelector('[data-plan-id="plan:live"]'), indexRow);
+  assert.match(plans.element.querySelector('.plan-summary').textContent, /Operations reviewed the handoff/);
+  assert.match(plans.element.querySelector('.plan-summary').textContent, /Inspect research\/updated\.md/);
+  assert.equal(reads, 0);
+});
+
+test('plan boards retain separate presentation choices when source lines shift and the plan reopens', async () => {
+  const initial = structuredClone(project);
+  const widget = (text, status) => '```plan-widget\n'
+    + JSON.stringify({ type: 'board', title: 'Delivery', items: [{ text, status }] }) + '\n```';
+  initial.plans[0].text = '## Work\n\n' + widget('Check stock', 'planned') + '\n\n' + widget('Publish brief', 'planned');
+  const live = createLiveProjectViews({ project: initial, adapter: { source: async () => assert.fail('the overview uses its projection') } });
+  const plans = live.views.plans;
+  await plans.open(initial.plans[0].id);
+  const boards = () => plans.element.querySelectorAll('.plan-work-board');
+  const [first, second] = boards();
+  first.querySelector('[data-segment="list"]').click();
+  first.open = false;
+  second.open = true;
+
+  const updated = structuredClone(initial);
+  updated.revision += 1;
+  updated.plans[0].text = '## Work\n\nCurrent shift scope.\n\n'
+    + widget('Check stock', 'blocked') + '\n\n' + widget('Publish brief', 'planned');
+  live.update(updated);
+  const retained = () => boards().map(board => [board.open, board.dataset.boardMode]);
+  assert.deepEqual(retained(), [[false, 'list'], [true, 'board']]);
+  assert.ok(boards()[0].querySelector('[data-work-status="blocked"]'));
+  await plans.open(initial.plans[0].id);
+  assert.deepEqual(retained(), [[false, 'list'], [true, 'board']]);
+});
+
+test('live plan updates preserve the active board search and caret', async () => {
+  const initial = structuredClone(project);
+  initial.plans[0].text = '## Work\n\n```plan-widget\n'
+    + JSON.stringify({ type: 'board', title: 'Delivery', items: [{ text: 'Check stock', status: 'planned' }] })
+    + '\n```';
+  const live = createLiveProjectViews({ project: initial, adapter: { source: async () => assert.fail('the overview uses its projection') } });
+  const plans = live.views.plans;
+  await plans.open(initial.plans[0].id);
+  const search = () => plans.element.querySelector('.plan-work-search');
+  search().value = 'stock';
+  search().dispatchEvent({ type: 'input' });
+  search().selectionStart = 1;
+  search().selectionEnd = 4;
+  search().selectionDirection = 'backward';
+  search().focus();
+
+  const next = structuredClone(initial);
+  next.revision += 1;
+  next.plans[0].text = next.plans[0].text.replace('planned', 'blocked');
+  const before = search();
+  live.update(next);
+  const current = search();
+  assert.notEqual(current, before);
+  assert.equal(document.activeElement, current);
+  assert.equal(current.value, 'stock');
+  assert.deepEqual([current.selectionStart, current.selectionEnd, current.selectionDirection], [1, 4, 'backward']);
+  assert.ok(plans.element.querySelector('[data-work-status="blocked"]'));
+});
+
 const runSnapshot = {
   schema_version: 1, project_id: 'project:live', run_id: 'run-live', revision: 7, plan_revision: 1,
   tasks: [{ id: 'T1', title: 'Run the live task', scope: 'Exercise the native task and attempt projection',
@@ -172,6 +538,8 @@ const runSnapshot = {
 };
 
 test('live shell enables every layer, renders the registered long document, and drills plan to its bound run', async () => {
+  // This scenario checks a fresh reader, independent of earlier board-filter tests.
+  try { globalThis.sessionStorage?.removeItem('lazyseries-plan-reader'); } catch {}
   const runElement = document.createElement('section'); runElement.dataset.testid = 'bound-run';
   const adapter = { source: async id => id === 'source:research'
     ? { source_id: id, path: 'research/live.md', sha256: 'c'.repeat(64), content: '# Research source\n\nNative context stays linked.\n' }
@@ -191,7 +559,7 @@ test('live shell enables every layer, renders the registered long document, and 
   const destinations = [...shell.element.querySelectorAll('[data-destination]')];
   assert.equal(destinations.length, 8); assert.equal(destinations.every(control => !control.disabled), true);
   const context = shell.element.querySelector('[data-testid="shell-context"]').textContent;
-  assert.match(context, /branch main @ b{12}/, 'the live project worktree supplies the compact header context');
+  assert.match(context, /BranchmainCommitb{12}/, 'the live project worktree supplies the compact header context');
   assert.doesNotMatch(context, /not projected|observed 2026/, 'source freshness is not mislabeled as Git observation time');
 
   shell.selectDestination('plans'); await tick();
@@ -201,7 +569,7 @@ test('live shell enables every layer, renders the registered long document, and 
   assert.deepEqual(shell.getStats().location, { destination: 'plans', item: null }, 'the location names the plans destination');
   assert.ok(shell.element.querySelector('[data-action="jump-to-plan-section"]'), 'the source anchor exposes an exact section jump');
   const documentElement = shell.element.querySelector('[data-testid="document-view"]');
-  documentElement.querySelector('[data-document-mode="source"]').click();
+  shell.element.querySelector('.plan-source-toolbar [data-document-mode="source"]').click();
   live.update({ ...project, revision: 4 }); await tick();
   assert.equal(shell.element.querySelector('[data-testid="document-view"]'), documentElement, 'polling retains the document view instance');
   assert.equal(documentElement.dataset.mode, 'source', 'polling retains the rendered/source selection');
@@ -359,4 +727,141 @@ test('leaving a dirty live editor asks through the shell guard; polls never spen
   shell.selectDestination('project');
   await tick();
   assert.equal(chip.hidden, true, 'returning to the destination shows a clean editor again');
+});
+
+test('ordinary plan checklist action opens the existing source editor separately from widget definition actions', async () => {
+  const planText = '## Work\n\n- [ ] Same task\n\n```plan-widget\n{"type":"checklist","title":"Example","items":[{"text":"Example task","checked":false}]}\n```\n';
+  const prefix = '# Original\n\n- [ ] Same task\n\n';
+  const snapshot = structuredClone(project);
+  snapshot.plans[0].text = planText;
+  const commands = []; const destinations = [];
+  const live = createLiveProjectViews({ project: snapshot, onDestinationRequest: destination => destinations.push(destination), adapter: {
+    source: async () => ({ path: snapshot.sources[0].path, content: prefix + planText, sha256: 'a'.repeat(64) }),
+    detail: async () => { throw new Error('unused'); }, assessTransition: async () => ({ allowed: false, reasons: [] }),
+    command: async command => {
+      commands.push(command);
+      assert.equal(command.operation, 'source.map');
+      return { result: { revision: snapshot.revision, source_id: 'source:plan', sha256: 'a'.repeat(64), observation: 'current',
+        anchors: [{ anchor_id: 'sa:000001', title: 'Original', level: 1, line: 0, byte_start: 0, ambiguous: false },
+          { anchor_id: 'sa:000002', title: 'Work', level: 2, line: 4, byte_start: prefix.length, ambiguous: false }] } };
+    },
+  } });
+  await live.views.plans.open('plan:live');
+  live.views.plans.element.querySelector('[data-document-mode="overview"]').click();
+  const actions = live.views.plans.element.querySelectorAll('[data-action="edit-plan-task"]');
+  assert.equal(actions.length, 1);
+  assert.equal(live.views.plans.element.querySelectorAll('[data-action="edit-plan-widget"]').length, 1);
+  assert.equal(actions[0].tagName, 'BUTTON');
+  actions[0].click();
+  await live.views.project.ready; await tick();
+  assert.equal(destinations.at(-1), 'project');
+  assert.equal(live.views.project.getState().mode, 'source');
+  const root = live.views.project.element;
+  assert.equal(root.querySelector('[data-testid="anchor-select"]').value, 'sa:000002');
+  assert.equal(root.querySelector('[data-testid="edit-task-index"]').value, '0');
+  assert.equal(root.querySelector('[data-testid="edit-state"]').value, 'checked');
+  assert.equal(commands.every(command => command.operation === 'source.map'), true);
+  const changed = structuredClone(snapshot);
+  changed.plans[0].source_freshness = 'changed'; changed.sources[0].observation.status = 'changed';
+  live.update(changed); await live.views.plans.open('plan:live');
+  assert.equal(live.views.plans.element.querySelectorAll('[data-action="edit-plan-task"]').length, 0);
+  assert.equal(live.views.plans.element.querySelectorAll('[data-action="edit-plan-widget"]').length, 0);
+});
+
+test('Add widget opens the shared composer without reading source to render its control', async () => {
+  // Given an accepted heading plan displayed in Overview.
+  const snapshot = structuredClone(project);
+  const prefix = '# Original\n\n';
+  snapshot.plans[0].text = '## Work\n\n```plan-widget\n{"type":"note","title":"Context","text":"Accepted"}\n```\n';
+  const commands = []; const sources = []; const destinations = [];
+  const live = createLiveProjectViews({ project: snapshot, onDestinationRequest: destination => destinations.push(destination), adapter: {
+    source: async id => { sources.push(id); return { path: snapshot.sources[0].path,
+      content: prefix + snapshot.plans[0].text, sha256: 'a'.repeat(64) }; },
+    detail: async () => { throw new Error('unused'); }, assessTransition: async () => ({ allowed: false, reasons: [] }),
+    command: async command => {
+      commands.push(command);
+      assert.equal(command.operation, 'source.map');
+      return { result: { revision: snapshot.revision, source_id: 'source:plan', sha256: 'a'.repeat(64), observation: 'current',
+        anchors: [{ anchor_id: 'sa:000001', title: 'Original', level: 1, line: 0, byte_start: 0, ambiguous: false },
+          { anchor_id: 'sa:000002', title: 'Work', level: 2, line: 2, byte_start: prefix.length, ambiguous: false }] } };
+    },
+  } });
+  await live.views.plans.open('plan:live');
+  const actions = live.views.plans.element.querySelectorAll('[data-action="add-plan-widget"]');
+  assert.equal(actions.length, 1);
+  const planReader = live.views.plans.element;
+  const toolbar = planReader.querySelector('.plan-source-toolbar');
+  assert.ok(toolbar.contains(actions[0]), 'canvas action uses the same tool row as view selection');
+  assert.ok(toolbar.contains(planReader.querySelector('.plan-edit')));
+  assert.ok(toolbar.contains(planReader.querySelector('.plan-activity-jump')));
+  assert.equal(toolbar.querySelector('.plan-activity-jump').textContent, 'Activity');
+  assert.equal(planReader.querySelector('.plan-back').getAttribute('aria-label'), 'Back to plans');
+  assert.equal(planReader.querySelector('.plan-detail-header .plan-actions'), null);
+  assert.equal(sources.length, 0);
+  assert.equal(commands.length, 0);
+  // When the user requests creation.
+  actions[0].click();
+  assert.equal(live.views.project.element.querySelector('[data-field="edit-widget-type"]'), null);
+  await live.views.project.ready; await tick();
+  // Then the shared source editor owns the draft and only capture/map have run.
+  assert.equal(destinations.at(-1), 'project');
+  assert.equal(live.views.project.getState().mode, 'source');
+  assert.equal(live.views.project.getState().drafts.kind, 'insert_plan_widget');
+  assert.equal(live.views.project.element.querySelector('[data-testid="edit-widget-type"]').value, 'note');
+  assert.deepEqual(sources, ['source:plan']);
+  assert.deepEqual(commands.map(command => command.operation), ['source.map']);
+  const changed = structuredClone(snapshot);
+  changed.plans[0].source_freshness = 'changed'; changed.sources[0].observation.status = 'changed';
+  live.update(changed); await live.views.plans.open('plan:live');
+  assert.equal(live.views.plans.element.querySelectorAll('[data-action="add-plan-widget"]').length, 0);
+});
+
+test('plan activity names native saved widget changes with revision and actor', async () => {
+  const snapshot = structuredClone(project);
+  snapshot.plans[0].activity = { total: 3, entries: [
+    { operation: 'source.edit', occurred_at: '2026-10-10T12:01:00.000Z', project_revision: 2, actor: 'agent:lead' },
+    { operation: 'source.edit', occurred_at: '2026-10-10T12:02:00.000Z', project_revision: 3, actor: 'agent:lead', widget_action: 'added', widget_title: 'Budget' },
+    { operation: 'source.edit', occurred_at: '2026-10-10T12:03:00.000Z', project_revision: 4, actor: 'agent:lead', widget_action: 'updated', widget_title: 'Budget' },
+  ] };
+  snapshot.plans[0].updated_at = '2026-10-10T12:03:00.000Z';
+  const view = createPlansView(snapshot, { adapter: {} });
+  document.body.append(view.element);
+  await view.open('plan:live', { canvas: true });
+  const history = view.element.querySelector('.plan-activity-history');
+  assert.deepEqual(history.querySelectorAll('.plan-activity-title').map(title => title.textContent), [
+    'Widget updated: Budget', 'Widget added: Budget', 'Source edited',
+  ]);
+  assert.match(history.textContent, /Project revision 4 · By agent:lead/);
+  view.element.remove();
+});
+
+test('activity keeps the decision filter and its focus when the selected plan changes', async t => {
+  const initial = structuredClone(project);
+  const decision = initial.items[0];
+  decision.kind = 'decision';
+  decision.revision = 2;
+  decision.chosen = 'Stagger delivery';
+  initial.plans[0].baseline_refs = [{ item_id: decision.id, item_revision: 1 }];
+  initial.plans[0].registered_at = '2026-10-10T12:00:00.000Z';
+  const invalidation = {
+    item_id: decision.id, from_revision: 1, to_revision: 2, occurred_at: '2026-10-11T12:00:00.000Z',
+    affected: [{ plan_id: initial.plans[0].id, considered_revision: 1, carried_forward: false }],
+  };
+  initial.invalidations = [invalidation];
+  const live = createLiveProjectViews({ project: initial, adapter: {} });
+  const plans = live.views.plans;
+  document.body.append(plans.element);
+  t.after(() => plans.element.remove());
+  await plans.open(initial.plans[0].id);
+  const filter = () => plans.element.querySelector('.plan-activity-filters').querySelector('[data-segment="decisions"]');
+  filter().click();
+  filter().focus();
+  const next = structuredClone(initial);
+  next.items[0].revision = 3;
+  next.invalidations.push({ ...invalidation, from_revision: 2, to_revision: 3, occurred_at: '2026-10-12T12:00:00.000Z' });
+  live.update(next);
+  assert.equal(filter().getAttribute('aria-pressed'), 'true');
+  assert.equal(document.activeElement, filter());
+  assert.deepEqual(plans.element.querySelectorAll('.plan-activity-row').map(row => row.dataset.activityKind),
+    ['decision-change', 'decision-change']);
 });

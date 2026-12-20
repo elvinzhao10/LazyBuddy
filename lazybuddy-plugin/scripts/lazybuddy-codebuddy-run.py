@@ -135,6 +135,22 @@ def parse_output(path: Path, output_format: str, schema: dict[str, JSONValue] | 
     return parsed
 
 
+def require_standalone_entrypoint(binary: Path, cwd: Path) -> None:
+    """Reject known IDE launchers before starting a separate model session."""
+    if binary.is_absolute():
+        resolved = binary.resolve()
+    elif len(binary.parts) == 1:
+        executable = shutil.which(str(binary))
+        if executable is None:
+            return
+        resolved = Path(executable).resolve()
+    else:
+        resolved = (cwd / binary).resolve()
+    if (resolved.parts[-5:] == ("Contents", "Resources", "app", "bin", "code")
+            or resolved.parts[-5:] == ("app", "extensions", "genie", "ide-cli", "codebuddy-ide-cli")):
+        raise AdapterError("standalone_codebuddy_cli_required")
+
+
 def exact_argv(args: argparse.Namespace, schema_text: str | None, input_text: str | None) -> list[str]:
     command = [str(args.binary), "-p", "--input-format", args.input_format, "--output-format", args.output_format,
                "--max-turns", str(args.max_turns), "--permission-mode", args.permission_mode,
@@ -142,6 +158,8 @@ def exact_argv(args: argparse.Namespace, schema_text: str | None, input_text: st
                "--mcp-config", str(args.mcp_config), "--strict-mcp-config"]
     if args.include_partial_messages:
         command.append("--include-partial-messages")
+    if args.context_window is not None:
+        command.append(f"--context-window={args.context_window}")
     if schema_text is not None:
         command.extend(("--json-schema", schema_text))
     if args.permission_prompt_tool is not None:
@@ -197,6 +215,7 @@ def parser() -> argparse.ArgumentParser:
     value.add_argument("--output-format", required=True, choices=("json", "stream-json"))
     value.add_argument("--json-schema-file", type=Path)
     value.add_argument("--include-partial-messages", action="store_true")
+    value.add_argument("--context-window", help="Native CodeBuddy context budget, such as 128k or default")
     for option in ("max-turns", "timeout"):
         value.add_argument(f"--{option}", required=True, type=int)
     value.add_argument("--mcp-config", required=True, type=Path)
@@ -230,6 +249,7 @@ def main() -> int:
     if args.json_schema_file is not None and args.output_format != "json": parser().error("--json-schema-file requires json output")
     input_text: str | None = None
     try:
+        require_standalone_entrypoint(args.binary, args.cwd)
         if args.input_format == "stream-json": validate_stream_input(args.input_file)
         else: input_text = args.input_file.read_text(encoding="utf-8")
         schema = schema_object(read_json(args.json_schema_file, "invalid_json_schema")) if args.json_schema_file is not None else None
@@ -240,7 +260,7 @@ def main() -> int:
         return 2
     schema_text = json.dumps(schema, sort_keys=True, separators=(",", ":")) if schema is not None else None; bounded = Path(__file__).resolve().parent / "lazybuddy-bounded-run.py"
     with tempfile.TemporaryDirectory(prefix="lazybuddy-codebuddy-") as temporary:
-        root = Path(temporary)
+        root = Path(temporary).resolve()
         stdin_file = args.input_file if args.input_format == "stream-json" else root / "stdin"
         if args.input_format == "text": stdin_file.write_bytes(b"")
         bounded_result = root / "bounded.json"
@@ -254,7 +274,11 @@ def main() -> int:
         ]
         if args.cancel_file is not None: bounded_command.extend(("--cancel-file", str(args.cancel_file)))
         completed = subprocess.run([*bounded_command, "--", *command], check=False)
-        bounded_value = read_json(bounded_result, "bounded_runner_failed")
+        try:
+            bounded_value = read_json(bounded_result, "bounded_runner_failed")
+        except AdapterError as error:
+            write_result(args.result_file, {"status": "unavailable", "reason": error.reason})
+            return 125
     if not isinstance(bounded_value, dict):
         write_result(args.result_file, {"status": "unavailable", "reason": "bounded_runner_failed"}); return 125
     if completed.returncode != 0:

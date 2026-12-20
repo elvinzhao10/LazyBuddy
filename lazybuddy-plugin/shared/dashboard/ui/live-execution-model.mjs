@@ -1,10 +1,11 @@
 import { timelineModel } from './timeline-model.mjs';
+import { hasFinishedPrerequisites } from './graph-layout.mjs';
 
 export class LiveExecutionModelError extends Error {
   constructor(code) { super(code); this.name = 'LiveExecutionModelError'; this.code = code; }
 }
 
-const executionState = Object.freeze({
+export const executionState = Object.freeze({
   not_started: { state: 'neutral', label: 'Not started' },
   running: { state: 'active', label: 'Running' },
   finished: { state: 'neutral', label: 'Finished' },
@@ -20,6 +21,7 @@ const verificationState = Object.freeze({
   unavailable: { state: 'unavailable', label: 'Unavailable' },
 });
 const timelineState = Object.freeze({ running: 'executing', finished: 'finished', failed: 'failed', cancelled: 'cancelled' });
+const OVERLAP_EXAMPLES = 24;
 const chip = (table, value, fallback) => structuredClone(table[value] ?? fallback);
 const timestamp = value => typeof value === 'string' && Number.isFinite(Date.parse(value)) ? Date.parse(value) : null;
 
@@ -58,17 +60,18 @@ function timelineAttempt(task, attempt) {
   };
 }
 
-function timelineFor(tasks, asOf) {
+export function liveAttemptTimeline(tasks, asOf) {
   const eligible = [];
   let omitted = 0;
   for (const task of tasks) for (const attempt of task.attempts ?? []) {
     const projected = timelineAttempt(task, attempt);
     if (projected) eligible.push(projected); else omitted += 1;
   }
-  const latestRecorded = eligible.length ? Math.max(...eligible.flatMap(attempt => [attempt.startMs, attempt.endMs ?? attempt.startMs])) : Date.parse(asOf);
+  const latestRecorded = eligible.reduce((latest, attempt) =>
+    Math.max(latest, attempt.endMs ?? attempt.startMs), eligible.length ? -Infinity : Date.parse(asOf));
   const effectiveAsOf = eligible.some(attempt => attempt.endMs === null)
     ? asOf : new Date(latestRecorded).toISOString();
-  const model = timelineModel(eligible, { asOf: effectiveAsOf });
+  const model = timelineModel(eligible, { asOf: effectiveAsOf, overlapLimit: OVERLAP_EXAMPLES });
   model.lanes = model.lanes.map(lane => ({ ...lane, label: `Reported worker · ${lane.agentId}` }));
   return { ...model, title: 'Recorded attempt timeline',
     description: 'Only native attempts with a reported worker identity and recorded timestamps appear on this shared time axis.',
@@ -78,7 +81,26 @@ function timelineFor(tasks, asOf) {
 function taskSummary(task) {
   const attempts = task.attempts?.length ?? 0;
   const criteria = task.criteria?.length ?? 0;
-  return `${task.scope} · ${attempts} recorded attempt${attempts === 1 ? '' : 's'} · ${criteria} ${criteria === 1 ? 'criterion' : 'criteria'}`;
+  const scope = task.scope && task.scope !== task.title ? `${task.scope} · ` : '';
+  return `${scope}${attempts} attempt${attempts === 1 ? '' : 's'} · ${criteria} ${criteria === 1 ? 'criterion' : 'criteria'}`;
+}
+
+function activeTaskGroups(tasks) {
+  const attention = [];
+  const running = [];
+  const available = [];
+  const byId = new Map(tasks.map(task => [task.id, task]));
+  for (const task of tasks) {
+    const detail = task.blocker || (task.execution === 'failed' ? 'Execution failed' : {
+      failed: 'Verification failed', stale: 'Verification stale', unavailable: 'Verification unavailable',
+    }[task.verification]);
+    if (detail) attention.push({ id: task.id, title: task.title, detail });
+    else if (task.execution === 'running') running.push({ id: task.id, title: task.title });
+    else if (hasFinishedPrerequisites(task, byId)) available.push({ id: task.id, title: task.title });
+  }
+  return [{ id: 'attention', label: 'Needs attention', tasks: attention },
+    { id: 'running', label: 'Running', tasks: running },
+    { id: 'available', label: 'Dependencies met', tasks: available }].filter(group => group.tasks.length);
 }
 
 function runDocument(snapshot) {
@@ -93,23 +115,16 @@ function runDocument(snapshot) {
   const edges = snapshot.tasks.flatMap(task => (task.depends_on ?? [])
     .filter(dependency => ids.has(dependency))
     .map(dependency => ({ from: dependency, to: task.id, kind: 'dependency', label: 'Recorded native task dependency' })));
-  const attention = snapshot.tasks.filter(task => ['failed'].includes(task.execution)
-    || ['failed', 'stale', 'unavailable'].includes(task.verification));
-  const running = snapshot.tasks.filter(task => task.execution === 'running');
   return {
     viewId: `${snapshot.run_id}:run`, docId: snapshot.run_id,
-    title: `Execution — run ${snapshot.run_id}`,
+    title: 'Run activity',
     subtitle: 'Recorded native task dependencies and attempt intervals for the authenticated bound run.',
     level: 'batch', focusId: snapshot.run_id, nodes, edges,
     breadcrumbs: [{ level: 'plan', label: snapshot.project_id }, { level: 'batch', label: snapshot.run_id }],
-    statusSentence: { text: running.length
-      ? `${running.length} task${running.length === 1 ? '' : 's'} observed running.`
-      : attention.length ? `${attention.length} task${attention.length === 1 ? '' : 's'} needs attention.`
-        : 'No running or failed task is present in this captured native snapshot.',
-    clauses: [...running, ...attention].map(task => ({ text: task.id, ref: task.id })) },
+    activeTaskGroups: activeTaskGroups(snapshot.tasks),
     ignoredObservations: [], attemptCount: snapshot.tasks.reduce((total, task) => total + (task.attempts?.length ?? 0), 0),
-    graphLabel: 'Run task dependency graph',
-    graphDescription: 'Recorded task dependencies for this bound native run. No batch, step, or agent topology is inferred.',
+    graphLabel: 'Task dependencies',
+    graphDescription: 'Recorded links between tasks.',
     timelineLabel: 'Recorded attempts',
     timelineDescription: 'Only native attempts with recorded timestamps and worker identities appear.',
     laneLabel: 'Reported worker', durationLabel: 'native attempt timestamps',
@@ -152,5 +167,5 @@ export function liveExecutionProjection(snapshot, { taskId = null, asOf = new Da
   const task = taskId === null ? null : snapshot.tasks.find(candidate => candidate.id === taskId);
   if (taskId !== null && !task) throw new LiveExecutionModelError('UNKNOWN_TASK');
   const tasks = task ? [task] : snapshot.tasks;
-  return { document: task ? taskDocument(snapshot, task) : runDocument(snapshot), timeline: timelineFor(tasks, asOf) };
+  return { document: task ? taskDocument(snapshot, task) : runDocument(snapshot), timeline: liveAttemptTimeline(tasks, asOf) };
 }

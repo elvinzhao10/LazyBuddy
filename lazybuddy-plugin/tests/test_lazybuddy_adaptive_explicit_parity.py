@@ -22,6 +22,7 @@ NAMED_WORKFLOWS = (
     ("lazy-start-work", "assisted", ["lazy-start-work"]),
     ("lazy-ulw-plan", "planned", ["lazy-ulw-plan"]),
     ("lazy-review-work", "orchestrated", ["lazy-review-work"]),
+    ("lazy-collaborate", "orchestrated", ["lazy-collaborate"]),
     ("lazy-ulw-loop", "long-horizon", ["lazy-ulw-loop"]),
     ("lazy-ultrawork", "orchestrated", ["lazy-ultrawork"]),
     ("lazy-verifier", "direct", ["lazy-verifier"]),
@@ -115,6 +116,10 @@ def test_installed_hook_keeps_bare_named_workflow_authoritative(
     assert directive["runtime"]["workflowSurfaces"] == []
     assert directive["selection"]["workflowSurfaces"] == [workflow]
     assert directive["runtime"]["hostReadiness"] == "pending"
+    if workflow == "lazy-collaborate":
+        assert directive["executionIntent"] == "execute"
+        assert directive["decision"]["verificationLevel"] == "standard"
+        assert "review" not in directive["decision"]["stages"]
     if workflow == "lazy-ulw-plan":
         assert directive["decision"]["stages"] == ["understand", "plan"]
 

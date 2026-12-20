@@ -92,6 +92,50 @@ class RunIntegrity(unittest.TestCase):
         self.assertEqual(json.loads(successes[0].stdout)["id"], 'quoted"task')
         self.assertEqual((self.run_dir / ".revision").read_text().strip(), "8")
 
+    def test_concurrent_completions_release_dependent_task(self):
+        self.seed([
+            {"id": "roster", "status": "running"},
+            {"id": "capacity", "status": "running"},
+            {"id": "release", "status": "queued", "depends_on": ["roster", "capacity"]},
+        ])
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
+            results = list(executor.map(
+                lambda task: self.shell("scripts/state/update-task.sh", "probe", task, "done"),
+                ("roster", "capacity"),
+            ))
+
+        self.assertEqual([result.returncode for result in results], [0, 0],
+                         [result.stderr for result in results])
+        events = [json.loads(line) for line in (self.run_dir / "events.jsonl").read_text().splitlines()]
+        self.assertCountEqual([event["task_id"] for event in events], ["roster", "capacity"])
+        claim = self.shell("scripts/loop/run-cycle.sh", "probe")
+        self.assertEqual(claim.returncode, 0, claim.stderr)
+        self.assertEqual(json.loads(claim.stdout)["task"]["id"], "release")
+
+    def test_checkpoint_failure_returns_committed_claim(self):
+        self.seed([
+            {"id": "roster", "status": "done"},
+            {"id": "background-research", "status": "running"},
+            {"id": "allocation", "status": "queued", "depends_on": ["roster"]},
+        ])
+        target = self.run_dir / "state.json"
+        state = json.loads(target.read_text())
+        state["iteration"]["count"] = 4
+        target.write_text(json.dumps(state))
+        checkpoint = self.run_dir / "checkpoints"
+        checkpoint.write_text("caller-owned file")
+
+        result = self.shell("scripts/loop/run-cycle.sh", "probe")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["task"]["id"], "allocation")
+        self.assertEqual(json.loads(result.stderr.splitlines()[-1])["reason"], "checkpoint_failed")
+        current = json.loads(target.read_text())
+        self.assertEqual(current["iteration"]["count"], 5)
+        self.assertEqual(current["tasks"][2]["status"], "running")
+        self.assertEqual(checkpoint.read_text(), "caller-owned file")
+
     def test_empty_queue_has_no_completion_authority(self):
         self.seed([{"id": "one", "status": "done"}])
         result = self.shell("scripts/loop/run-cycle.sh", "probe")

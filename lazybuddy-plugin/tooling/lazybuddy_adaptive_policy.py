@@ -47,9 +47,47 @@ EXPLICIT_WORKFLOWS: Final = (
     ("lazy-ulw-plan", "planned"),
     ("lazy-start-work", "assisted"),
     ("lazy-review-work", "orchestrated"),
+    ("lazy-collaborate", "orchestrated"),
     ("lazy-ulw-loop", "long-horizon"),
     ("lazy-ultrawork", "orchestrated"),
     ("lazy-verifier", "direct"),
+)
+LEADING_PLAN_ONLY_PATTERN: Final = re.compile(r"^\s*plan[- ]only\s*[:.]", re.I)
+READ_ONLY_TASK_LEAD_PATTERN: Final = re.compile(
+    r"^\s*(?:(?:can|could|would|will)\s+you\s+|i\s+(?:need|want)\s+you\s+to\s+)?"
+    r"(?:please\s+)?(?:draft|summari[sz]e|research|compare|calculate|estimate|reconcile|translate)\b",
+    re.I,
+)
+READ_DOCUMENT_OPERAND_PATTERN: Final = re.compile(
+    r"(^|[.!?;:\r\n])[ \t]*(?:please[ \t]+)?(?:read|open)[ \t]+([\x22\x27\x60]?)"
+    r"(?:\./)?(?:[A-Za-z0-9_-][A-Za-z0-9._-]*/)*[A-Za-z0-9_-][A-Za-z0-9._-]*"
+    r"\.(?:md|txt|csv|tsv|json|ya?ml|pdf)\2(?=$|\s|[,;!?)]|\.(?=\s|$))",
+    re.I,
+)
+BOUNDED_DELIVERABLE_PATTERN: Final = re.compile(
+    r"\b(?:summary|notes|brief|memo|email|announcement|supplied|provided|attached|"
+    r"security awareness training|(?:one|two|three|four|five|[1-5])\s+bullets?)\b",
+    re.I,
+)
+COMPOUND_OR_BROAD_TASK_PATTERN: Final = re.compile(
+    r"[,:;\r\n]|[.!?]\s+\S|\b(?:and|then|but|afterwards?|all|entire|comprehensive|"
+    r"exhaustive|organization[- ]wide|production)\b",
+    re.I,
+)
+NEGATED_PUBLICATION_END_PATTERN: Final = re.compile(
+    r"(?:,?\s+but\s+|[,;]\s*)(?:do not|don't)\s+(?:publish|deploy|send|release)[.!]?\s*$",
+    re.I,
+)
+LOCAL_RELEASE_DECISION_PATTERN: Final = re.compile(
+    r"\bdecision(?:[ \t]+(?:set[ \t]+to|as|is)|[ \t]*:)[ \t]*"
+    r"[`\"']?(?:release[`\"']?[ \t]+or[ \t]+[`\"']?hold|"
+    r"hold[`\"']?[ \t]+or[ \t]+[`\"']?release)\b[`\"']?",
+    re.I,
+)
+LOCAL_RELEASE_DESCRIPTION_PATTERN: Final = re.compile(
+    r"(?:^|(?<=[.!?\r\n]))[ \t]*release[ \t]+requires\b"
+    r"|\b(?:release_count|no[ \t]+publication)\b",
+    re.I,
 )
 APPROVAL_PATTERNS: Final = (
     (
@@ -117,7 +155,7 @@ INCIDENTAL_WORKFLOW_SUFFIX: Final = re.compile(
     re.I,
 )
 WORKFLOW_MENTION_PATTERN: Final = re.compile(
-    r"/?(lazy-(?:init-deep|review-work|start-work|ultrawork|ulw-loop|ulw-plan|verifier))\b",
+    r"/?(lazy-(?:collaborate|init-deep|review-work|start-work|ultrawork|ulw-loop|ulw-plan|verifier))\b",
     re.I,
 )
 FENCE_MARKER_PATTERN: Final = re.compile(r"^ {0,3}(`{3,}|~{3,})")
@@ -126,11 +164,11 @@ REFERENCE_PREFIX_PATTERN: Final = re.compile(
     re.I,
 )
 INLINE_WORKFLOW_REFERENCE_PATTERN: Final = re.compile(
-    r"`[^`\n]*/?lazy-(?:init-deep|review-work|start-work|ultrawork|ulw-loop|ulw-plan|verifier)\b[^`\n]*`",
+    r"`[^`\n]*/?lazy-(?:collaborate|init-deep|review-work|start-work|ultrawork|ulw-loop|ulw-plan|verifier)\b[^`\n]*`",
     re.I,
 )
 QUOTED_WORKFLOW_REFERENCE_PATTERN: Final = re.compile(
-    r"(?:\"[^\"\n]*/?lazy-(?:init-deep|review-work|start-work|ultrawork|ulw-loop|ulw-plan|verifier)\b[^\"\n]*\"|'[^'\n]*/?lazy-(?:init-deep|review-work|start-work|ultrawork|ulw-loop|ulw-plan|verifier)\b[^'\n]*')",
+    r"(?:\"[^\"\n]*/?lazy-(?:collaborate|init-deep|review-work|start-work|ultrawork|ulw-loop|ulw-plan|verifier)\b[^\"\n]*\"|'[^'\n]*/?lazy-(?:collaborate|init-deep|review-work|start-work|ultrawork|ulw-loop|ulw-plan|verifier)\b[^'\n]*')",
     re.I,
 )
 RESPONSIBILITY_ORDER: Final = (
@@ -293,6 +331,8 @@ def current_action_text(text: str) -> str:
 
 
 def explicit_workflow(text: str) -> tuple[str, str] | None:
+    if LEADING_PLAN_ONLY_PATTERN.match(text):
+        return "lazy-ulw-plan", "planned"
     modes = dict(EXPLICIT_WORKFLOWS)
     for mention in WORKFLOW_MENTION_PATTERN.finditer(text):
         if not is_direct_workflow_mention(text, mention.start(), mention.end()):
@@ -328,12 +368,32 @@ def _context_workflow(context: dict) -> tuple[str, str] | None:
     return None
 
 
+def _has_bounded_read_only_deliverable(text: str) -> bool:
+    if not READ_ONLY_TASK_LEAD_PATTERN.match(text):
+        return False
+    task = NEGATED_PUBLICATION_END_PATTERN.sub("", text.strip())
+    return bool(
+        BOUNDED_DELIVERABLE_PATTERN.search(task)
+        and not COMPOUND_OR_BROAD_TASK_PATTERN.search(task)
+    )
+
+
 def _risk_signals(text: str, context: dict) -> tuple[bool, bool, bool]:
     raw_signals = context.get("risk_signals")
     signals = raw_signals if isinstance(raw_signals, list) else []
     combined = " ".join(str(signal) for signal in signals)
-    security = bool(re.search(r"security|authorization|permission", f"{text} {combined}", re.I))
-    release = bool(re.search(r"release|publication|publish|deploy|version bump", f"{text} {combined}", re.I))
+    textual_risk = (
+        "" if _has_bounded_read_only_deliverable(text)
+        else READ_DOCUMENT_OPERAND_PATTERN.sub(r"\1 ", text)
+    )
+    risk_text = f"{textual_risk} {combined}"
+    security = bool(re.search(r"security|authorization|permission", risk_text, re.I))
+    release_text, local_decisions = LOCAL_RELEASE_DECISION_PATTERN.subn(" ", textual_risk)
+    release_risk = risk_text
+    if local_decisions:
+        release_text = LOCAL_RELEASE_DESCRIPTION_PATTERN.sub(" ", release_text)
+        release_risk = f"{release_text} {combined}"
+    release = bool(re.search(r"release|publication|publish|deploy|version bump", release_risk, re.I))
     workstreams = context.get("independent_workstreams")
     multiple = isinstance(workstreams, list) and len(workstreams) >= 2
     return security, release, multiple
@@ -400,7 +460,19 @@ def select_policy(text: str, context: dict) -> PolicySelection:
         responsibilities = ["exploration", "planning"]
         capabilities = [capability for capability in capabilities if capability != "execution"]
         verification_level = "targeted"
-    security, release, _ = _risk_signals(text, context)
+    security, release, multiple = _risk_signals(text, context)
+    if (
+        mode == "orchestrated" and not plan_only
+        and (selected_workflow == "lazy-collaborate" or (multiple and selected_workflow is None))
+        and not security and not release and not approval_classes(text)
+        and not context.get("risk_signals") and not context.get("scope_signals")
+        and context.get("current_risk") not in ("material", "high")
+        and context.get("currentRisk") not in ("material", "high")
+        and not re.search(r"destructive|material-user-impact|independent review", text, re.I)
+    ):
+        stages.remove("review")
+        responsibilities.remove("quality-review")
+        verification_level = "standard"
     if mode == "orchestrated":
         review_responsibilities = []
         if security:

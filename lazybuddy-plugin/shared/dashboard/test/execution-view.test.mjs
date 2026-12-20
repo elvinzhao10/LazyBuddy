@@ -494,7 +494,8 @@ test('nested execution and timeline render the two required fixtures from real r
   viewA.setMode('list');
   assert.equal(viewA.getStats().mode, 'list');
   assert.equal(viewA.element.querySelector('.execution-list').hidden, false);
-  assert.equal(viewA.element.querySelector('.execution-graph-wrap').hidden, true);
+  assert.equal(viewA.element.querySelector('.execution-graph-wrap'), null,
+    'list mode defers the dependency graph until requested');
   const listIds = [...viewA.element.querySelectorAll('.execution-row-control')].map(control => control.dataset.nodeId).sort();
   viewA.setMode('graph');
   const graphIds = [...viewA.element.querySelectorAll('.execution-node')].map(card => card.dataset.nodeId).sort();
@@ -520,7 +521,7 @@ test('nested execution and timeline render the two required fixtures from real r
   assert.equal(liveView.element.querySelector('.execution-timeline-viewport').getAttribute('aria-label'), 'Recorded attempts by Reported worker');
   assert.ok([...liveView.element.querySelectorAll('.execution-lane-label')]
     .every(label => label.textContent.startsWith('Reported worker · ')));
-  assert.match(liveView.element.querySelector('.execution-notes').textContent, /durations are native attempt timestamps/);
+  assert.match(liveView.element.querySelector('.execution-notes').textContent, /Timing source · native attempt timestamps/);
   assert.doesNotMatch(liveView.element.querySelector('.execution-notes').textContent, /recorded-session-duration/);
   assert.match(liveView.element.querySelector('.execution-pane-legend').textContent, /Recorded task dependencies/);
   assert.doesNotMatch(liveView.element.querySelector('.execution-pane-legend').textContent, /accepted plan graph|agent lane/);
@@ -528,7 +529,7 @@ test('nested execution and timeline render the two required fixtures from real r
   assert.doesNotMatch(liveView.element.querySelector('[data-testid="execution-breadcrumbs"]').textContent, /Plan:|Batch:/);
   assert.match(liveView.element.querySelector('[data-testid="execution-status"]').textContent, /level Run/);
   assert.doesNotMatch(liveView.element.querySelector('[data-testid="execution-status"]').textContent, /level batch/);
-  assert.match(liveView.element.querySelector('.execution-notes').textContent, /concurrent attempts? at peak/);
+  assert.match(liveView.element.querySelector('.execution-timeline-summary').textContent, /concurrent attempts? at peak/);
   assert.match(liveView.element.querySelector('.execution-notes').textContent, /on different reported worker lanes/);
   const sameLaneTimeline = structuredClone(model);
   sameLaneTimeline.overlaps.push({ a: 'same-worker:first', b: 'same-worker:second', laneA: 0, laneB: 0, ms: 12 });

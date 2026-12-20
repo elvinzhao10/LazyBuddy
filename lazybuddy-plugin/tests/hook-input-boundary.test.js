@@ -41,7 +41,8 @@ for (const [label, size, character] of [['large', 700000, 'x'], ['at-boundary', 
     assert.equal(events[0].tool, 'Read');
   });
 }
-const consumers = fs.readdirSync(hooks).filter(name => name.endsWith('.sh') && fs.readFileSync(path.join(hooks, name), 'utf8').includes('bounded-input.bash'));
+const consumers = fs.readdirSync(hooks).filter(name => name.endsWith('.sh') &&
+  (name.startsWith('post-tool-use') || fs.readFileSync(path.join(hooks, name), 'utf8').includes('bounded-input.bash')));
 for (const name of consumers) {
   test(`${name} rejects excess bytes before state changes`, (t) => {
     // Given: a valid oversized event and unchanged active state.
@@ -96,3 +97,18 @@ for (const name of ['lifecycle-event.js', 'permission-record.js'].filter(name =>
     assert.deepEqual(fs.readdirSync(path.join(cwd, stateName)), ['runs']);
   });
 }
+
+test('post-tool failure preserves literal paths and error text', (t) => {
+  const { cwd, run } = fixture(t);
+  const quotedRun = run + "'s notes";
+  fs.renameSync(run, quotedRun);
+  const error = "Riley's document wasn't found: ENOENT";
+  const result = invoke('post-tool-use-failure.sh', cwd, JSON.stringify({ cwd, tool_name: 'Read', error }));
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, '');
+  const event = JSON.parse(fs.readFileSync(path.join(quotedRun, 'events.jsonl'), 'utf8'));
+  assert.equal(event.tool, 'Read');
+  assert.equal(event.status, 'failure');
+  assert.equal(event.error, error);
+  assert.match(event.suggestion, /^fallback:/);
+});

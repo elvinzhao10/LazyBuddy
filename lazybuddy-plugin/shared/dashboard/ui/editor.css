@@ -28,8 +28,20 @@
 
 .editor-form-grid { display: grid; gap: var(--space-2);
   grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr)); }
+.editor-form-grid[hidden], .editor-task-context[hidden] { display: none; }
 .editor-field { max-inline-size: none; }
+.editor-field[hidden] { display: none; }
 .editor-field input, .editor-field select { inline-size: 100%; }
+.widget-composer[hidden], .widget-form[hidden] { display: none; }
+.widget-form { min-inline-size: 0; }
+.widget-form-row { min-inline-size: 0; padding-block: var(--space-1);
+  border-block-start: var(--line) solid var(--hairline); }
+.widget-form-row > button, .widget-form > button { justify-self: start; }
+.widget-form .editor-form-grid { align-items: end;
+  grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr)); }
+.widget-form-column { display: grid; align-items: end; gap: var(--space-1);
+  grid-template-columns: minmax(0, 1fr) auto; }
+.widget-form .widget-form-check input { inline-size: var(--control); block-size: var(--control); }
 
 .editor-facts { gap: var(--space-1); margin: 0; }
 .editor-facts .cluster { gap: var(--space-2); flex-wrap: wrap; }

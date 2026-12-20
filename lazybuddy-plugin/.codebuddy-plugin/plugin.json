@@ -1,6 +1,6 @@
 {
   "name": "lazybuddy",
-  "version": "1.4.1",
+  "version": "2.0.0",
   "description": "LazyBuddy workflows for CodeBuddy and WorkBuddy.",
   "commands": [
     "./commands/"
@@ -16,6 +16,8 @@
   ],
   "userConfig": {
     "mcp_mode": {
+      "type": "string",
+      "title": "MCP mode",
       "description": "MCP profile: direct, assisted, planned, orchestrated, or long-horizon.",
       "sensitive": false
     }

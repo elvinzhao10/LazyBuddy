@@ -3,8 +3,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-const RELEASE_VERSION = '1.4.1';
-const PREVIOUS_VERSION = '1.4.0';
+const RELEASE_VERSION = '2.0.0';
+const PREVIOUS_VERSION = '1.4.2';
 const VERSION_JSON_PATHS = [
   ["lazybuddy-plugin/contracts/marketplace-route-contract.v1.json", ["version"]],
   ["lazybuddy-plugin/contracts/lazybuddy-machine-status.v2.schema.json", ["properties", "version", "const"]],
@@ -125,7 +125,7 @@ function classify(root) {
     try { contents = fs.readFileSync(path.join(root, relativePath), 'utf8'); } catch { continue; }
     contents.split('\n').forEach((line, index) => {
       if (!/(?:^|\/)(?:test|tests)\//.test(relativePath) && !relativePath.startsWith('docs/v1.3.0-') && !/(?:^|\/)docs\/reference\/platform-status-/.test(relativePath) && /\bcurrent\b/i.test(line) && /\b(?:release|version)\b/i.test(line)) {
-        const versions = line.match(/1\.\d+\.\d+/g) || [];
+        const versions = line.match(/[12]\.\d+\.\d+/g) || [];
         if (versions.some(version => version !== RELEASE_VERSION)) {
           failures.push(`CURRENT_VERSION_DRIFT_TEXT ${relativePath}:${index + 1}`);
           return;

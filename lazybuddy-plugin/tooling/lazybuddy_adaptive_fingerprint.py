@@ -7,6 +7,7 @@ import selectors
 import stat
 import subprocess
 import time
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Final, NamedTuple
 
@@ -124,7 +125,7 @@ def _add_record(hasher: "hashlib._Hash", label: bytes, value: bytes) -> None:
 def _untracked_material(
     repository_root: Path,
     timeout_seconds: float,
-) -> list[tuple[bytes, bytes]]:
+) -> Iterator[tuple[bytes, bytes]]:
     raw_paths = _git_bytes(
         repository_root,
         ("ls-files", "--others", "--exclude-standard", "-z"),
@@ -137,7 +138,6 @@ def _untracked_material(
     if time.monotonic() >= deadline:
         raise RevisionFingerprintError("untracked-deadline-exceeded")
 
-    records: list[tuple[bytes, bytes]] = []
     total_bytes = 0
     for raw_path in sorted(paths):
         if time.monotonic() >= deadline:
@@ -160,7 +160,9 @@ def _untracked_material(
             if total_bytes > MAX_UNTRACKED_TOTAL_BYTES - file_status.st_size:
                 raise RevisionFingerprintError("untracked-total-size-exceeded")
             with candidate.open("rb") as handle:
-                content = handle.read(MAX_UNTRACKED_FILE_BYTES + 1)
+                content = handle.read(file_status.st_size + 1)
+            if len(content) != file_status.st_size:
+                raise RevisionFingerprintError("untracked-file-size-changed")
         else:
             raise RevisionFingerprintError("unsupported-untracked-file-type")
         if len(content) > MAX_UNTRACKED_FILE_BYTES:
@@ -170,8 +172,7 @@ def _untracked_material(
         if time.monotonic() >= deadline:
             raise RevisionFingerprintError("untracked-deadline-exceeded")
         total_bytes += len(content)
-        records.append((raw_path, content))
-    return records
+        yield raw_path, content
 
 
 def revision_fingerprint(
@@ -180,17 +181,15 @@ def revision_fingerprint(
     timeout_seconds: float = 2.0,
 ) -> RevisionFingerprint:
     try:
-        top_level = _git_bytes(
+        root_and_head = _git_bytes(
             project_root,
-            ("rev-parse", "--show-toplevel"),
+            ("rev-parse", "--show-toplevel", "--verify", "HEAD"),
             timeout_seconds,
-        ).strip()
-        repository_root = Path(os.fsdecode(top_level)).resolve(strict=True)
-        committed_base = _git_bytes(
-            repository_root,
-            ("rev-parse", "HEAD"),
-            timeout_seconds,
-        ).strip()
+        )
+        top_level, separator, committed_base = root_and_head.rstrip(b"\n").rpartition(b"\n")
+        if not separator or not committed_base:
+            raise RevisionFingerprintError("invalid-revision-output")
+        repository_root = Path(os.fsdecode(top_level.strip())).resolve(strict=True)
         staged = _git_bytes(
             repository_root,
             ("diff", "--cached", "--binary", "--no-ext-diff", "--no-textconv", "--no-color"),
@@ -201,17 +200,15 @@ def revision_fingerprint(
             ("diff", "--binary", "--no-ext-diff", "--no-textconv", "--no-color"),
             timeout_seconds,
         )
-        untracked = _untracked_material(repository_root, timeout_seconds)
+        hasher = hashlib.sha256()
+        _add_record(hasher, b"committed-base", committed_base)
+        _add_record(hasher, b"staged-content", staged)
+        _add_record(hasher, b"tracked-working-content", tracked_working)
+        for path, content in _untracked_material(repository_root, timeout_seconds):
+            _add_record(hasher, b"nonignored-untracked-path", path)
+            _add_record(hasher, b"nonignored-untracked-content", content)
     except (OSError, ValueError, RevisionFingerprintError):
         return RevisionFingerprint(digest=None, status="unavailable")
-
-    hasher = hashlib.sha256()
-    _add_record(hasher, b"committed-base", committed_base)
-    _add_record(hasher, b"staged-content", staged)
-    _add_record(hasher, b"tracked-working-content", tracked_working)
-    for path, content in untracked:
-        _add_record(hasher, b"nonignored-untracked-path", path)
-        _add_record(hasher, b"nonignored-untracked-content", content)
     return RevisionFingerprint(
         digest=f"{SHA256_PREFIX}{hasher.hexdigest()}",
         status="available",

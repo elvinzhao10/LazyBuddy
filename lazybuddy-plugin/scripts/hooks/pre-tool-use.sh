@@ -19,7 +19,7 @@ except (ValueError, UnicodeDecodeError, RecursionError):
     sys.exit(1)
 if not isinstance(event, dict) or not isinstance(event.get("tool_name"), str):
     sys.exit(1)
-if event["tool_name"] in ("Write", "Edit", "Bash", "Shell", "RunCommand", "ExecuteCommand") and not isinstance(event.get("tool_input"), dict):
+if event["tool_name"] in ("Write", "Edit", "Bash", "PowerShell", "Shell", "RunCommand", "ExecuteCommand") and not isinstance(event.get("tool_input"), dict):
     sys.exit(1)
 sys.stdout.write(json.dumps(event, separators=(",", ":")))
 ' 2>/dev/null); then
@@ -42,13 +42,13 @@ if len(restricted) > 1:
     raise SystemExit(0)
 role = next(iter(restricted), "")
 tool = event.get("tool_name")
-if tool not in ("Write", "Edit", "Bash", "Shell", "RunCommand", "ExecuteCommand"):
+if tool not in ("Write", "Edit", "Bash", "PowerShell", "Shell", "RunCommand", "ExecuteCommand"):
     raise SystemExit(0)
 if not role:
     if os.environ.get("LAZYBUDDY_RESTRICTED_RUN") == "1":
         print("deny")
     raise SystemExit(0)
-if tool in ("Bash", "Shell", "RunCommand", "ExecuteCommand"):
+if tool in ("Bash", "PowerShell", "Shell", "RunCommand", "ExecuteCommand"):
     print("deny")
     raise SystemExit(0)
 tool_input = event.get("tool_input")

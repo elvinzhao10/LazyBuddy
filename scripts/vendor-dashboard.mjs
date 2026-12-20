@@ -24,9 +24,9 @@ const families = Object.freeze({
       entrypoints: Object.freeze(['projection.mjs', 'command-reducer.mjs', 'queue-reducer.mjs', 'ui/index.mjs']) }),
     license: Object.freeze({ spdx: 'MIT', files: Object.freeze(['LICENSE', 'NOTICE', 'ui/icons.LICENSE']) }),
     portableFiles: Object.freeze(new Set([
-      'LICENSE', 'NOTICE', 'command-reducer.mjs', 'projection.mjs',
+      'LICENSE', 'NOTICE', 'VISUALIZATIONS.md', 'command-reducer.mjs', 'projection.mjs',
       'queue-reducer.mjs', 'revision-compatibility.mjs', 'review-admission.mjs', 'adapters/host.mjs',
-      'adapters/ledger.mjs', 'adapters/runtime.mjs', 'adapters/state.mjs', 'adapters/package-health.mjs', 'adapters/telemetry.mjs',
+      'adapters/ledger.mjs', 'adapters/runtime.mjs', 'adapters/state.mjs', 'adapters/package-health.mjs', 'adapters/telemetry.mjs', 'adapters/native-workers.mjs',
     ])),
     portableTrees: Object.freeze(['contracts', 'ui']),
   }),

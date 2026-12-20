@@ -12,8 +12,7 @@ tools:
 disallowedTools:
   - Edit
   - Agent
-skills:
-  - init-deep
+skills: []
 ---
 
 # lazybuddy-context-indexer (Context Indexer)

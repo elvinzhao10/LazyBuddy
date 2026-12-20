@@ -5,6 +5,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fixture, write, sha256 } from '../../project/qa/helpers.mjs';
+import { prepareArtifactRegistration } from '../../project/artifacts/register.mjs';
+import { buildArtifactIndex } from '../../project/artifacts/index.mjs';
+import { assertProjectState } from '../../project/contract.mjs';
 import { fenceSpans } from '../../project/source-edit/markdown.mjs';
 import { assessPlanTransition } from '../../project/plans/lifecycle.mjs';
 import { createMiniDom } from './fixtures/mini-dom.mjs';
@@ -68,6 +71,8 @@ globalThis.document = dom.document;
 
 const { createProjectEditor, parseMarkdownView, predictedInvalidations, sectionTasks, commandResultState,
   EDITOR_MODES, applyUnifiedPatch, diffRows, parseUnifiedPatch } = await import('../ui/editor-views.mjs');
+const { parsePlanWidgetBlocks, createPlanWidgets } = await import('../ui/plan-widgets.mjs');
+const { createPlansView } = await import('../ui/plans-destination.mjs');
 
 function invoke(root, action, payload) {
   const arguments_ = [CLI, action, '--project-root', root, '--project-id', PROJECT_ID, '--actor', ACTOR];
@@ -92,13 +97,13 @@ function run(root, id, operation, payload) {
   return invoke(root, 'command', commandOf(root, id, operation, payload));
 }
 
-function setupProject(name) {
+function setupProject(name, content = PLAN) {
   const root = fixture(name);
-  const planPath = write(root, PLAN_RELATIVE, PLAN);
+  const planPath = write(root, PLAN_RELATIVE, content);
   const historyPath = write(root, HISTORY_RELATIVE, HISTORY);
   const init = invoke(root, 'init');
   assert.equal(init.status, 0, init.stderr);
-  const digest = sha256(PLAN);
+  const digest = sha256(content);
   const historyDigest = sha256(HISTORY);
   const registered = run(root, 'cmd:register-source', 'register_source', { id: 'source:plan', path: PLAN_RELATIVE, role: 'plan' });
   assert.equal(registered.json.receipt.status, 'saved', registered.stdout);
@@ -124,17 +129,21 @@ function setupProject(name) {
 
 // Mounts the editor against the real CLI route; every command the view sends is
 // recorded so tests can prove no execution operation was ever composed.
-async function mountEditor(root) {
+async function mountEditor(root, mapOutcome = outcome => outcome) {
   const sentCommands = [];
+  const assessments = [];
   const snapshot = invoke(root, 'read').json;
   const editor = createProjectEditor({
     snapshot,
-    assessTransition: assessPlanTransition,
+    assessTransition: (...args) => {
+      assessments.push(args[2]);
+      return assessPlanTransition(...args);
+    },
     sendCommand: async command => {
       sentCommands.push(command);
       const result = invoke(root, 'command', command);
       if (result.status !== 0) throw { code: result.stderr.trim().split('\n').pop() };
-      return result.json;
+      return command.operation === 'source.map' ? mapOutcome(result.json) : result.json;
     },
     captureSource: async sourceId => {
       const source = stateOf(root).sources.find(entry => entry.id === sourceId);
@@ -143,7 +152,7 @@ async function mountEditor(root) {
     },
   });
   await editor.ready;
-  return { editor, sentCommands };
+  return { editor, sentCommands, assessments, snapshot };
 }
 
 const byTestid = (view, id) => view.element.querySelector(`[data-testid="${id}"]`);
@@ -297,9 +306,17 @@ test('a typed route refusal surfaces the route code instead of a generic success
 
 test('the transition editor lists legality reasons including NATIVE_RUN_REQUIRED and enables only legal transitions', async () => {
   const project = setupProject('transition-legality');
-  const { editor } = await mountEditor(project.root);
-  setSelect(editor, 'plan-select', 'plan:delivery');
+  const { editor, assessments, snapshot } = await mountEditor(project.root);
+  assert.equal(assessments.length, 0, 'reading the registered source skips assessments');
+  editor.setMode('source');
   await settled(editor);
+  assert.equal(assessments.length, 0, 'source editing skips assessments');
+  editor.setMode('structured');
+  await settled(editor);
+  assert.equal(assessments.length, 6, 'Structured loads one result for each alternative lifecycle');
+  editor.update(structuredClone(snapshot));
+  await settled(editor);
+  assert.equal(assessments.length, 6, 'polling the same project revision does not request the same assessments again');
   assert.equal(allTestid(editor, 'transition-option').length, 6, 'every other lifecycle is offered with its legality');
   const byTo = to => editor.element.querySelector(`[data-testid="transition-option"][data-to="${to}"]`);
   assert.equal(byTo('active').querySelector('button').disabled, true);
@@ -318,7 +335,8 @@ test('the transition editor lists legality reasons including NATIVE_RUN_REQUIRED
 test('a legal plan transition through the route is saved and the lifecycle display updates', async () => {
   const project = setupProject('transition-apply');
   const { editor, sentCommands } = await mountEditor(project.root);
-  setSelect(editor, 'plan-select', 'plan:delivery');
+  editor.setMode('structured');
+  await settled(editor);
   setInput(editor, 'transition-reason', 'Roadmap changed');
   await settled(editor);
   const retire = editor.element.querySelector('[data-testid="transition-option"][data-to="abandoned"] button');
@@ -347,7 +365,8 @@ test('a legal plan transition through the route is saved and the lifecycle displ
 test('supersession legality requires the successor link and the route refuses illegal transitions with typed codes', async () => {
   const project = setupProject('transition-refusal');
   const { editor } = await mountEditor(project.root);
-  setSelect(editor, 'plan-select', 'plan:delivery');
+  editor.setMode('structured');
+  await settled(editor);
   setInput(editor, 'transition-reason', 'Replaced');
   await settled(editor);
   const superseded = editor.element.querySelector('[data-testid="transition-option"][data-to="superseded"]');
@@ -909,3 +928,470 @@ test('markdown parsing and invalidation prediction are pure and match the editin
   assert.deepEqual(predictedInvalidations(snapshot, 'requirement:offline', 1), [],
     'no reference moves when the revision does not advance');
 });
+
+function selectedTask(root, planId = 'plan:delivery', text = 'Unrelated task') {
+  const snapshot = invoke(root, 'read').json;
+  const plan = snapshot.plans.find(entry => entry.id === planId);
+  const task = parseMarkdownView(plan.text).blocks.find(entry => entry.kind === 'task' && entry.text === text);
+  return { plan, row: { ...task, projectRevision: snapshot.revision,
+    sourceRevision: snapshot.sources.find(entry => entry.id === plan.source.source_id).revision } };
+}
+
+for (const anchored of [false, true]) test(`checklist prefill targets exact ${anchored ? 'heading' : 'document'} source row and writes only after explicit preview and apply`, async () => {
+  const content = PLAN.replace('Unrelated task', 'Work without a network');
+  const project = setupProject(`prefill-${anchored}`, content);
+  const planId = anchored ? 'plan:tasks' : 'plan:delivery';
+  if (anchored) {
+    const result = run(project.root, 'cmd:tasks-plan', 'register_plan', { id: planId,
+      source: { source_id: 'source:plan', sha256: sha256(content), anchor_id: 'heading:Tasks' },
+      declared_lifecycle: 'planned', baseline_refs: [] });
+    assert.equal(result.json.receipt.status, 'saved');
+  }
+  const { editor, sentCommands } = await mountEditor(project.root);
+  const selection = selectedTask(project.root, planId, 'Work without a network');
+  // For the document plan, select the second identical task by its actual line offset.
+  if (!anchored) selection.row.line = content.split('\n').findIndex(line => line === '## Tasks') + 2;
+  assert.equal(await editor.prefillPlanTask(selection.plan, selection.row), true);
+  assert.equal(editor.getState().mode, 'source');
+  assert.equal(byTestid(editor, 'anchor-select').value, anchorOptionValue(editor, 'Tasks'));
+  assert.equal(byTestid(editor, 'edit-task-index').value, '0');
+  assert.equal(byTestid(editor, 'edit-state').value, 'checked');
+  assert.equal(document.activeElement, byTestid(editor, 'edit-authority'));
+  assert.equal(fs.readFileSync(project.planPath, 'utf8'), content);
+  assert.equal(sentCommands.some(command => command.operation === 'source.edit.preview' || command.operation === 'source.edit'), false);
+  setInput(editor, 'edit-authority', 'user:checklist-test');
+  byTestid(editor, 'edit-preview-button').click(); await settled(editor);
+  assert.equal(byTestid(editor, 'edit-preview').dataset.state, 'valid');
+  assert.equal(fs.readFileSync(project.planPath, 'utf8'), content);
+  byTestid(editor, 'edit-apply-button').click(); await settled(editor);
+  assert.equal(editor.getState().status.state, 'saved');
+  assert.equal(fs.readFileSync(project.planPath, 'utf8'), content.replace('## Tasks\n\n- [ ]', '## Tasks\n\n- [x]'));
+});
+
+test('checklist prefill refuses a changed source and leaves the structured editor available', async () => {
+  const project = setupProject('prefill-stale');
+  const selection = selectedTask(project.root);
+  fs.appendFileSync(project.planPath, '\nExternal change\n');
+  const { editor, sentCommands } = await mountEditor(project.root);
+  const before = fs.readFileSync(project.planPath, 'utf8');
+  assert.equal(await editor.prefillPlanTask(selection.plan, selection.row), false);
+  assert.equal(editor.getState().mode, 'structured');
+  assert.equal(editor.getState().status.state, 'refused');
+  assert.equal(sentCommands.some(command => command.operation.startsWith('source.edit')), false);
+  assert.equal(fs.readFileSync(project.planPath, 'utf8'), before);
+});
+
+test('checklist prefill refuses duplicate heading anchors', async () => {
+  const content = PLAN + '\n## Tasks\n\n- [ ] Duplicate heading task\n';
+  const project = setupProject('prefill-ambiguous', content);
+  const { editor } = await mountEditor(project.root);
+  const selection = selectedTask(project.root);
+  assert.equal(await editor.prefillPlanTask(selection.plan, selection.row), false);
+  assert.equal(editor.getState().status.state, 'refused');
+  assert.equal(fs.readFileSync(project.planPath, 'utf8'), content);
+});
+
+for (const change of ['target', 'state', 'revision']) test(`checklist apply refuses ${change} drift after a valid preview`, async () => {
+  const project = setupProject(`prefill-preview-${change}`);
+  const { editor, sentCommands } = await mountEditor(project.root);
+  const selection = selectedTask(project.root);
+  assert.equal(await editor.prefillPlanTask(selection.plan, selection.row), true);
+  setInput(editor, 'edit-authority', 'user:checklist-test');
+  byTestid(editor, 'edit-preview-button').click(); await settled(editor);
+  assert.equal(byTestid(editor, 'edit-preview').dataset.state, 'valid');
+  if (change === 'target') setSelect(editor, 'anchor-select', anchorOptionValue(editor, 'Requirement — Offline operation'));
+  if (change === 'state') setSelect(editor, 'edit-state', 'unchecked');
+  if (change === 'revision') {
+    const snapshot = invoke(project.root, 'read').json;
+    editor.update({ ...snapshot, revision: snapshot.revision + 1 });
+  }
+  byTestid(editor, 'edit-apply-button').click(); await settled(editor);
+  assert.equal(editor.getState().status.state, 'refused');
+  assert.equal(sentCommands.some(command => command.operation === 'source.edit'), false);
+  assert.equal(fs.readFileSync(project.planPath, 'utf8'), PLAN);
+});
+
+for (const mapping of ['digest', 'revision', 'duplicate-id']) test(`checklist prefill refuses ${mapping} mapping mismatch`, async () => {
+  const project = setupProject(`prefill-map-${mapping}`);
+  const { editor, sentCommands } = await mountEditor(project.root, outcome => {
+    if (mapping === 'digest') outcome.result.sha256 = 'f'.repeat(64);
+    if (mapping === 'revision') outcome.result.revision -= 1;
+    if (mapping === 'duplicate-id') outcome.result.anchors.push({ ...outcome.result.anchors.find(anchor => anchor.title === 'Tasks') });
+    return outcome;
+  });
+  const selection = selectedTask(project.root);
+  assert.equal(await editor.prefillPlanTask(selection.plan, selection.row), false);
+  assert.equal(editor.getState().mode, 'structured');
+  assert.equal(editor.getState().status.state, 'refused');
+  assert.equal(sentCommands.some(command => command.operation.startsWith('source.edit')), false);
+  assert.equal(fs.readFileSync(project.planPath, 'utf8'), PLAN);
+});
+
+test('ordinary source editor requires a new preview when an edit changes after preview', async () => {
+  const project = setupProject('ordinary-preview-drift');
+  const { editor, sentCommands } = await mountEditor(project.root);
+  await draftCriterionEdit(editor);
+  byTestid(editor, 'edit-preview-button').click(); await settled(editor);
+  assert.equal(byTestid(editor, 'edit-preview').dataset.state, 'valid');
+  setInput(editor, 'edit-text', 'Different unpreviewed text');
+  byTestid(editor, 'edit-apply-button').click(); await settled(editor);
+  assert.equal(editor.getState().status.state, 'refused');
+  assert.match(editor.getState().status.text, /PREVIEW_STALE/);
+  assert.equal(sentCommands.some(command => command.operation === 'source.edit'), false);
+  assert.equal(fs.readFileSync(project.planPath, 'utf8'), PLAN);
+});
+
+const WIDGET_SPEC = { type: 'note', title: 'Review', text: '<script>inert original</script>' };
+const WIDGET_BODY = JSON.stringify(WIDGET_SPEC);
+const WIDGET_BLOCK = `\`\`\`plan-widget\n${WIDGET_BODY}\n\`\`\`\n`;
+const WIDGET_PLAN = `${PLAN}\n## Earlier widget\n${WIDGET_BLOCK}\n## Widget work\n${WIDGET_BLOCK}\n\`\`\`\`markdown\n${WIDGET_BLOCK}\`\`\`\`\n`;
+
+function recordWidgetEvidence(name, evidence) {
+  const directory = process.env.DASHBOARD_WIDGET_EVIDENCE_DIR;
+  if (!directory) return;
+  fs.mkdirSync(directory, { recursive: true });
+  fs.writeFileSync(path.join(directory, `${name}.json`), JSON.stringify(evidence, null, 2));
+}
+
+function selectedWidget(root, planId = 'plan:delivery') {
+  const snapshot = invoke(root, 'read').json;
+  const plan = snapshot.plans.find(entry => entry.id === planId);
+  const blocks = parsePlanWidgetBlocks(plan.text).filter(block => block.kind === 'code' && block.language === 'plan-widget');
+  return { plan, row: { ...blocks.at(-1), projectRevision: snapshot.revision,
+    sourceRevision: snapshot.sources.find(entry => entry.id === plan.source.source_id).revision } };
+}
+
+for (const anchored of [false, true]) for (const board of [false, true]) test(`add ${board ? 'board' : 'widget'} previews and applies within the selected ${anchored ? 'heading' : 'document'}`, async () => {
+  // Given a current accepted plan and its original document.
+  const project = setupProject(`widget-insert-${anchored}-${board}`);
+  const planId = anchored ? 'plan:section' : 'plan:delivery';
+  if (anchored) {
+    const result = run(project.root, 'cmd:section-plan', 'register_plan', { id: planId,
+      source: { source_id: 'source:plan', sha256: sha256(PLAN), anchor_id: 'heading:Requirement — Offline operation' },
+      declared_lifecycle: 'planned', baseline_refs: [] });
+    assert.equal(result.json.receipt.status, 'saved');
+  }
+  const { editor, sentCommands } = await mountEditor(project.root);
+  const selection = selectedWidget(project.root, planId);
+  selection.row.kind = 'insert_plan_widget';
+  assert.equal(await editor.prefillPlanWidget(selection.plan, selection.row), true);
+  assert.equal(document.activeElement, byTestid(editor, 'edit-widget-type'));
+  assert.equal(closestField(byTestid(editor, 'edit-kind')).hidden, true);
+  assert.equal(closestField(byTestid(editor, 'edit-task-index')).hidden, true);
+  const note = JSON.stringify({ type: 'note', title: 'Review', text: '<script>literal</script>' });
+  setInput(editor, 'edit-widget-text', note);
+  setSelect(editor, 'edit-widget-type', board ? 'board' : anchored ? 'checklist' : 'table');
+  const definition = byTestid(editor, 'edit-widget-text').value;
+  setSelect(editor, 'edit-widget-type', 'note');
+  assert.equal(byTestid(editor, 'edit-widget-text').value, note);
+  setSelect(editor, 'edit-widget-type', board ? 'board' : anchored ? 'checklist' : 'table');
+  setInput(editor, 'edit-authority', 'user:add-widget');
+  // When previewing then explicitly applying the composed widget.
+  byTestid(editor, 'edit-preview-button').click(); await settled(editor);
+  assert.equal(byTestid(editor, 'edit-preview').dataset.state, 'valid');
+  assert.equal(fs.readFileSync(project.planPath, 'utf8'), PLAN);
+  const preview = sentCommands.find(command => command.operation === 'source.edit.preview');
+  const anchorId = anchored ? anchorOptionValue(editor, 'Requirement — Offline operation') : 'document';
+  assert.deepEqual(preview.payload.edits, [{ kind: 'insert_plan_widget', anchor_id: anchorId, text: definition }]);
+  byTestid(editor, 'edit-apply-button').click(); await settled(editor);
+  // Then the original survives, with exactly one widget inside the selected scope.
+  assert.equal(editor.getState().status.state, 'saved');
+  const after = fs.readFileSync(project.planPath, 'utf8');
+  const widget = `\`\`\`plan-widget\n${definition}\n\`\`\``;
+  assert.equal(after.split(widget).length, 2);
+  assert.equal(after, anchored ? PLAN.replace('## Unassigned', `${widget}\n\n## Unassigned`) : `${PLAN}\n${widget}\n`);
+  recordWidgetEvidence(`insert-${board ? 'board-' : ''}${anchored ? 'heading' : 'document'}`, { before: PLAN, after,
+    commands: sentCommands, editor: editor.getState() });
+});
+
+test('evidence widget saves only labels and IDs and opens only registered evidence scoped to the plan', async () => {
+  const project = setupProject('widget-evidence');
+  write(project.root, 'reports/delivery.log', 'Access survey');
+  const prepared = await prepareArtifactRegistration(project.root, {
+    project_id: PROJECT_ID, command_id: 'cmd:delivery', expected_revision: stateOf(project.root).revision,
+    path: 'reports/delivery.log', producer: 'test', plan_id: 'plan:delivery',
+  });
+  const id = 'artifact:reports/delivery.log';
+  assert.equal(prepared.artifact.id, id);
+  const invalid = run(project.root, 'cmd:unknown', 'artifact.register', { ...prepared.command.payload, plan_id: 'plan:missing' });
+  assert.notEqual(invalid.status, 0);
+  assert.equal(invalid.stderr, 'UNKNOWN_PLAN\n');
+  const registered = invoke(project.root, 'command', prepared.command);
+  assert.equal(registered.json?.receipt.status, 'saved', registered.stderr);
+  const legacy = run(project.root, 'cmd:unbound', 'artifact.register',
+    { id: 'artifact:unbound', path: 'reports/unbound.log', type: 'log', producer: 'test' });
+  assert.equal(legacy.json?.receipt.status, 'saved', legacy.stderr);
+  const broken = stateOf(project.root);
+  broken.artifacts[0].plan_id = 'plan:missing';
+  assert.throws(() => assertProjectState(broken), { code: 'UNKNOWN_PLAN' });
+  const { editor, sentCommands } = await mountEditor(project.root);
+  const { plan, row } = selectedWidget(project.root);
+  assert.equal(await editor.prefillPlanWidget(plan, { ...row, kind: 'insert_plan_widget' }), true);
+  setSelect(editor, 'edit-widget-type', 'evidence');
+  const picker = byTestid(editor, 'widget-form-artifact-0');
+  assert.deepEqual(picker.children.map(option => option.value), ['', id]);
+  setSelect(editor, 'widget-form-artifact-0', id);
+  setInput(editor, 'widget-form-label-0', '<b>Access survey</b>');
+  const definition = JSON.parse(byTestid(editor, 'edit-widget-text').value);
+  assert.deepEqual(definition, { type: 'evidence', title: 'Evidence',
+    items: [{ label: '<b>Access survey</b>', artifact_id: id }] });
+  setInput(editor, 'edit-authority', 'user:add-evidence');
+  byTestid(editor, 'edit-preview-button').click(); await settled(editor);
+  const preview = byTestid(editor, 'edit-widget-preview').querySelector('.plan-widget-evidence');
+  assert.match(preview.textContent, /Registered/);
+  assert.equal(preview.querySelector('button'), null);
+  assert.equal(fs.readFileSync(project.planPath, 'utf8'), PLAN);
+  byTestid(editor, 'edit-apply-button').click(); await settled(editor);
+  const after = fs.readFileSync(project.planPath, 'utf8');
+  assert.equal(after, PLAN + '\n```plan-widget\n' + JSON.stringify(definition, null, 2) + '\n```\n');
+  const snapshot = invoke(project.root, 'read').json;
+  const index = await buildArtifactIndex(project.root, { snapshot });
+  assert.deepEqual(index.entries.find(entry => entry.registered?.id === id).applicability.plan_ids, [plan.id]);
+  const opened = [];
+  const view = createPlansView(snapshot, { adapter: {}, onOpenEvidence: path => opened.push(path) });
+  await view.open(plan.id);
+  const widget = () => view.element.querySelector('.plan-widget-evidence');
+  assert.equal(widget().querySelector('strong').textContent, '<b>Access survey</b>');
+  assert.equal(widget().querySelector('b'), null);
+  assert.deepEqual(opened, []);
+  const inspect = widget().querySelector('button');
+  inspect.click();
+  assert.deepEqual(opened, ['reports/delivery.log']);
+  const foreign = { ...snapshot.artifacts.find(artifact => artifact.id === id), plan_id: 'plan:history', path: 'reports/shared.log' };
+  view.update({ ...snapshot, artifacts: [foreign] });
+  assert.match(widget().textContent, /Unavailable in this plan/);
+  assert.equal(widget().querySelector('button'), null);
+  inspect.click();
+  assert.deepEqual(opened, ['reports/delivery.log']);
+  view.update({ ...snapshot, artifacts: [foreign], observations: [{ subject: { kind: 'plan', id: plan.id }, artifact_ids: [id] }] });
+  widget().querySelector('button').click();
+  assert.deepEqual(opened, ['reports/delivery.log', 'reports/shared.log']);
+  view.update({ ...snapshot, artifacts: [] });
+  assert.equal(widget().querySelector('button'), null);
+  recordWidgetEvidence('insert-evidence', { before: PLAN, after, registration: prepared.command,
+    invalidPlan: invalid.stderr.trim(), artifacts: snapshot.artifacts, commands: sentCommands, opened });
+});
+
+test('workflow starter previews the edited stages and applies only the authored widget', async () => {
+  const project = setupProject('widget-workflow');
+  const { editor, sentCommands } = await mountEditor(project.root);
+  const { plan, row } = selectedWidget(project.root);
+  assert.equal(await editor.prefillPlanWidget(plan, { ...row, kind: 'insert_plan_widget' }), true);
+  setSelect(editor, 'edit-widget-type', 'workflow');
+  setInput(editor, 'widget-form-step-label-0', 'Gather feedback');
+  setInput(editor, 'edit-authority', 'user:add-workflow');
+  byTestid(editor, 'edit-preview-button').click(); await settled(editor);
+  const preview = byTestid(editor, 'edit-widget-preview');
+  assert.equal(preview.hidden, false);
+  assert.equal(preview.querySelector('.workflow-prerequisite').textContent, 'Gather feedback');
+  assert.equal(fs.readFileSync(project.planPath, 'utf8'), PLAN);
+  const definition = byTestid(editor, 'edit-widget-text').value;
+  byTestid(editor, 'edit-apply-button').click(); await settled(editor);
+  assert.equal(editor.getState().status.state, 'saved');
+  const after = fs.readFileSync(project.planPath, 'utf8');
+  assert.equal(after, `${PLAN}\n\`\`\`plan-widget\n${definition}\n\`\`\`\n`);
+  recordWidgetEvidence('insert-workflow', { before: PLAN, after, commands: sentCommands, editor: editor.getState() });
+});
+
+for (const change of ['definition', 'revision']) test(`add widget refuses ${change} drift after preview`, async () => {
+  // Given a valid insertion preview.
+  const project = setupProject(`widget-insert-drift-${change}`);
+  const { editor, sentCommands } = await mountEditor(project.root);
+  const selection = selectedWidget(project.root);
+  selection.row.kind = 'insert_plan_widget';
+  assert.equal(await editor.prefillPlanWidget(selection.plan, selection.row), true);
+  setInput(editor, 'edit-authority', 'user:add-widget');
+  byTestid(editor, 'edit-preview-button').click(); await settled(editor);
+  assert.equal(byTestid(editor, 'edit-preview').dataset.state, 'valid');
+  // When an unpreviewed definition or project revision reaches Apply.
+  if (change === 'definition') setInput(editor, 'edit-widget-text', JSON.stringify({ ...WIDGET_SPEC, text: 'Unpreviewed' }));
+  else { const snapshot = invoke(project.root, 'read').json; editor.update({ ...snapshot, revision: snapshot.revision + 1 }); }
+  byTestid(editor, 'edit-apply-button').click(); await settled(editor);
+  // Then the retained draft cannot write stale content.
+  assert.equal(editor.getState().status.state, 'refused');
+  assert.equal(sentCommands.some(command => command.operation === 'source.edit'), false);
+  assert.equal(fs.readFileSync(project.planPath, 'utf8'), PLAN);
+  assert.ok(byTestid(editor, 'edit-widget-text').value);
+  recordWidgetEvidence(`insert-drift-${change}`, { before: PLAN, after: fs.readFileSync(project.planPath, 'utf8'),
+    commands: sentCommands, editor: editor.getState() });
+});
+
+for (const anchored of [false, true]) test(`widget prefill edits the exact ${anchored ? 'heading' : 'document'} block only after preview and apply`, async () => {
+  // Given duplicate real bodies and a fenced example, select the later real widget.
+  const project = setupProject(`widget-prefill-${anchored}`, WIDGET_PLAN);
+  const planId = anchored ? 'plan:widget' : 'plan:delivery';
+  if (anchored) {
+    const result = run(project.root, 'cmd:widget-plan', 'register_plan', { id: planId,
+      source: { source_id: 'source:plan', sha256: sha256(WIDGET_PLAN), anchor_id: 'heading:Widget work' },
+      declared_lifecycle: 'planned', baseline_refs: [] });
+    assert.equal(result.json.receipt.status, 'saved');
+  }
+  const { editor, sentCommands } = await mountEditor(project.root);
+  const selection = selectedWidget(project.root, planId);
+  const mapCount = sentCommands.filter(command => command.operation === 'source.map').length;
+  // When opening and submitting the selected definition through the existing route.
+  assert.equal(await editor.prefillPlanWidget(selection.plan, selection.row), true);
+  assert.equal(sentCommands.filter(command => command.operation === 'source.map').length, mapCount);
+  assert.equal(byTestid(editor, 'edit-widget-text').value, WIDGET_BODY);
+  assert.equal(closestField(byTestid(editor, 'edit-task-index')).hidden, true);
+  assert.equal(document.activeElement, byTestid(editor, 'widget-form-title'));
+  const replacement = JSON.stringify({ ...WIDGET_SPEC, text: 'Revised review' }, null, 2);
+  setInput(editor, 'edit-widget-text', replacement);
+  setInput(editor, 'edit-authority', 'user:widget-test');
+  byTestid(editor, 'edit-preview-button').click(); await settled(editor);
+  assert.equal(byTestid(editor, 'edit-preview').dataset.state, 'valid');
+  assert.equal(fs.readFileSync(project.planPath, 'utf8'), WIDGET_PLAN);
+  const preview = sentCommands.find(command => command.operation === 'source.edit.preview');
+  assert.deepEqual(preview.payload.edits, [{ kind: 'set_plan_widget', anchor_id: 'document',
+    line: WIDGET_PLAN.split('\n').indexOf('## Widget work') + 1, text: replacement }]);
+  byTestid(editor, 'edit-apply-button').click(); await settled(editor);
+  // Then only the selected body changes; the earlier body and example survive byte-for-byte.
+  assert.equal(editor.getState().status.state, 'saved');
+  assert.equal(fs.readFileSync(project.planPath, 'utf8'), WIDGET_PLAN.replace(`## Widget work\n${WIDGET_BLOCK}`,
+    `## Widget work\n\`\`\`plan-widget\n${replacement}\n\`\`\`\n`));
+  recordWidgetEvidence(`apply-${anchored ? 'heading' : 'document'}`, { before: WIDGET_PLAN,
+    after: fs.readFileSync(project.planPath, 'utf8'), commands: sentCommands, editor: editor.getState() });
+});
+
+test('HTML widget creation and form edits require preview and apply through the source authority', async () => {
+  const project = setupProject('html-widget-authority');
+  let { editor, sentCommands } = await mountEditor(project.root);
+  const selection = selectedWidget(project.root);
+  selection.row.kind = 'insert_plan_widget';
+  assert.equal(await editor.prefillPlanWidget(selection.plan, selection.row), true);
+  setSelect(editor, 'edit-widget-type', 'html');
+  const html = '<p>Planned work: 2 of 5</p><progress value="2" max="5"></progress><details><summary>Steps</summary><p>Review</p></details>';
+  setInput(editor, 'widget-form-html', html);
+  setInput(editor, 'edit-authority', 'user:html-widget-test');
+  const definition = byTestid(editor, 'edit-widget-text').value;
+  assert.equal(JSON.parse(definition).html, html);
+  byTestid(editor, 'edit-preview-button').click(); await settled(editor);
+  assert.equal(byTestid(editor, 'edit-preview').dataset.state, 'valid');
+  assert.equal(fs.readFileSync(project.planPath, 'utf8'), PLAN);
+  byTestid(editor, 'edit-apply-button').click(); await settled(editor);
+  assert.equal(editor.getState().status.state, 'saved');
+  const inserted = fs.readFileSync(project.planPath, 'utf8');
+  assert.equal(inserted, `${PLAN}\n\`\`\`plan-widget\n${definition}\n\`\`\`\n`);
+  const insertCommands = sentCommands;
+  ({ editor, sentCommands } = await mountEditor(project.root));
+  const target = selectedWidget(project.root);
+  assert.equal(await editor.prefillPlanWidget(target.plan, target.row), true);
+  assert.equal(byTestid(editor, 'widget-form-html').value, html);
+  setInput(editor, 'widget-form-html', '<p>Revised planned work</p>');
+  setInput(editor, 'edit-authority', 'user:html-widget-test');
+  const replacement = byTestid(editor, 'edit-widget-text').value;
+  byTestid(editor, 'edit-preview-button').click(); await settled(editor);
+  assert.equal(byTestid(editor, 'edit-preview').dataset.state, 'valid');
+  assert.equal(fs.readFileSync(project.planPath, 'utf8'), inserted);
+  byTestid(editor, 'edit-apply-button').click(); await settled(editor);
+  assert.equal(editor.getState().status.state, 'saved');
+  const after = fs.readFileSync(project.planPath, 'utf8');
+  assert.equal(after, inserted.replace(definition, replacement));
+  recordWidgetEvidence('html-authority', { before: PLAN, inserted, after,
+    insertCommands, editCommands: sentCommands, editor: editor.getState() });
+});
+
+test('board status and owner edits require preview and apply, preserving other blocks', async () => {
+  const spec = { type: 'board', title: 'Work board', items: [
+    { text: 'Build', status: 'in_progress' }, { text: 'Build', status: 'planned' }, { text: 'Publish', status: 'done' },
+  ] };
+  const body = JSON.stringify(spec);
+  const original = WIDGET_PLAN.replaceAll(WIDGET_BODY, body);
+  const project = setupProject('board-status-owner', original);
+  const { editor, sentCommands } = await mountEditor(project.root);
+  const selection = selectedWidget(project.root, 'plan:delivery');
+  let opened;
+  const widgets = createPlanWidgets(parsePlanWidgetBlocks(selection.plan.text), { onEditWidget: row => {
+    opened = editor.prefillPlanWidget(selection.plan, { ...selection.row, ...row });
+  } });
+  const board = widgets.querySelectorAll('.plan-work-board').at(-1);
+  board.querySelector('[data-action="edit-plan-board-status"]').click();
+  assert.equal(await opened, true);
+  assert.equal(document.activeElement, byTestid(editor, 'widget-form-item-status-1'));
+  assert.equal(document.activeElement.value, 'planned');
+  setSelect(editor, 'widget-form-item-status-1', 'blocked');
+  setInput(editor, 'widget-form-item-owner-1', 'Ada');
+  setInput(editor, 'edit-authority', 'user:board-test');
+  const replacement = byTestid(editor, 'edit-widget-text').value;
+  assert.deepEqual(JSON.parse(replacement).items,
+    [spec.items[0], { text: 'Build', status: 'blocked', owner: 'Ada' }, spec.items[2]]);
+  assert.equal(fs.readFileSync(project.planPath, 'utf8'), original);
+  byTestid(editor, 'edit-preview-button').click(); await settled(editor);
+  assert.equal(byTestid(editor, 'edit-preview').dataset.state, 'valid');
+  assert.equal(fs.readFileSync(project.planPath, 'utf8'), original);
+  byTestid(editor, 'edit-apply-button').click(); await settled(editor);
+  assert.equal(editor.getState().status.state, 'saved');
+  const after = fs.readFileSync(project.planPath, 'utf8');
+  assert.equal(after, original.replace(`## Widget work\n\`\`\`plan-widget\n${body}\n`,
+    `## Widget work\n\`\`\`plan-widget\n${replacement}\n`));
+  recordWidgetEvidence('board-status-owner', { before: original, after, commands: sentCommands, editor: editor.getState() });
+});
+
+for (const change of ['definition', 'revision']) test(`widget apply refuses ${change} drift after preview`, async () => {
+  // Given a valid preview of a bound widget.
+  const project = setupProject(`widget-drift-${change}`, WIDGET_PLAN);
+  const { editor, sentCommands } = await mountEditor(project.root);
+  const selection = selectedWidget(project.root);
+  assert.equal(await editor.prefillPlanWidget(selection.plan, selection.row), true);
+  setInput(editor, 'edit-widget-text', JSON.stringify({ ...WIDGET_SPEC, text: 'Reviewed' }));
+  setInput(editor, 'edit-authority', 'user:widget-test');
+  byTestid(editor, 'edit-preview-button').click(); await settled(editor);
+  assert.equal(byTestid(editor, 'edit-preview').dataset.state, 'valid');
+  // When the draft or project revision changes before Apply.
+  if (change === 'definition') setInput(editor, 'edit-widget-text', JSON.stringify({ ...WIDGET_SPEC, text: 'Unpreviewed' }));
+  else { const snapshot = invoke(project.root, 'read').json; editor.update({ ...snapshot, revision: snapshot.revision + 1 }); }
+  byTestid(editor, 'edit-apply-button').click(); await settled(editor);
+  // Then the route receives no write and the document is unchanged.
+  assert.equal(editor.getState().status.state, 'refused');
+  assert.equal(sentCommands.some(command => command.operation === 'source.edit'), false);
+  assert.equal(fs.readFileSync(project.planPath, 'utf8'), WIDGET_PLAN);
+  recordWidgetEvidence(`drift-${change}`, { before: WIDGET_PLAN, after: fs.readFileSync(project.planPath, 'utf8'),
+    commands: sentCommands, editor: editor.getState() });
+});
+
+for (const change of ['source', 'mapping', 'example', 'unclosed', 'slice']) test(`widget prefill refuses ${change} mismatch`, async () => {
+  // Given an accepted selection with an unavailable or unsafe source binding.
+  const content = change === 'unclosed' ? `${PLAN}\n\`\`\`plan-widget\n${WIDGET_BODY}\n` : WIDGET_PLAN;
+  const project = setupProject(`widget-refuse-${change}`, content);
+  const selection = selectedWidget(project.root);
+  if (change === 'source') fs.appendFileSync(project.planPath, '\nExternal change\n');
+  if (change === 'slice') selection.plan.text += '\n';
+  if (change === 'example') selection.row.line = content.split('\n').lastIndexOf('```plan-widget');
+  const { editor, sentCommands } = await mountEditor(project.root, outcome => {
+    if (change === 'mapping') outcome.result.sha256 = 'f'.repeat(64);
+    return outcome;
+  });
+  const before = fs.readFileSync(project.planPath, 'utf8');
+  // When opening the selection.
+  const accepted = await editor.prefillPlanWidget(selection.plan, selection.row);
+  // Then Structured remains available and no edit command or file write occurs.
+  assert.equal(accepted, false);
+  assert.equal(editor.getState().mode, 'structured');
+  assert.equal(sentCommands.some(command => command.operation.startsWith('source.edit')), false);
+  assert.equal(fs.readFileSync(project.planPath, 'utf8'), before);
+  recordWidgetEvidence(`refuse-${change}`, { before, after: fs.readFileSync(project.planPath, 'utf8'),
+    accepted, commands: sentCommands, editor: editor.getState() });
+});
+
+for (const spec of [WIDGET_SPEC,
+  { type: 'board', title: 'Work board', items: [{ text: 'Task', status: 'planned', owner: 'Ada' }] },
+  { type: 'table', title: 'Table', columns: ['Name'], rows: [['<img src=x>']] },
+  { type: 'checklist', title: 'Checklist', items: [{ text: 'Task', checked: false }] },
+  { type: 'milestones', title: 'Milestones', items: [{ text: 'Release', date: '2026-12-12' }] }]) {
+  test(`plan ${spec.type} widget has a separate edit-definition action`, () => {
+    // Given a supported closed widget and an ordinary checklist row.
+    const selected = [];
+    const body = JSON.stringify(spec);
+    const blocks = parsePlanWidgetBlocks(`- [ ] Ordinary task\n\n\`\`\`plan-widget\n${body}\n\`\`\`\n`);
+    const rendered = createPlanWidgets(blocks, { onEditWidget: block => selected.push(block), onEditTask: () => {} });
+    // When editing the widget definition.
+    const controls = rendered.querySelectorAll('[data-action="edit-plan-widget"]');
+    assert.equal(controls.length, 1);
+    controls[0].click();
+    // Then the whole definition and opening line are selected, independently from the ordinary task.
+    assert.equal(selected[0].text, body);
+    assert.equal(selected[0].line, 2);
+    assert.equal(rendered.querySelectorAll('[data-action="edit-plan-task"]').length, 1);
+    assert.equal(rendered.querySelectorAll('script,img,iframe').length, 0);
+  });
+}

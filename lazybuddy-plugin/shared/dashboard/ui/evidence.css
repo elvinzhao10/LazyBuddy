@@ -9,7 +9,13 @@
    the screenshot preview whose data URL comes from the artifact package's
    fixed-mime allowlist. */
 
-.evidence-view { container-type: inline-size; }
+.evidence-view, .evidence-item { container-type: inline-size; overflow-wrap: anywhere; }
+.evidence-item { align-content: start; }
+.evidence-item:focus { box-shadow: none; }
+.evidence-item-reader { gap: var(--space-1); }
+.evidence-item-details { border-block-start: var(--line) solid var(--hairline); }
+.evidence-item-details summary { cursor: pointer; min-block-size: var(--control); align-content: center; }
+.evidence-item-details > :not(summary) { margin-block-end: var(--space-1); }
 .evidence-head { margin-block-end: 0; }
 .evidence-subtitle, .evidence-project { margin: 0; overflow-wrap: anywhere; }
 .evidence-status { min-block-size: var(--control); display: flex; align-items: center; flex-wrap: wrap; }
@@ -29,6 +35,12 @@
   gap: var(--space-3); align-items: start; }
 .evidence-main { min-inline-size: 0; }
 .evidence-collection { min-inline-size: 0; }
+.evidence-collection .lb-table-scroll:focus-visible { box-shadow: var(--focus-ring); }
+.evidence-collection .lb-table { min-inline-size: 52rem; table-layout: fixed; }
+.evidence-collection .lb-table th:first-child { inline-size: 32%; }
+.evidence-collection .lb-table th:nth-child(3) { inline-size: 24%; }
+.evidence-collection .lb-table th:nth-child(4) { inline-size: 9%; }
+.evidence-collection .evidence-version-chip { max-inline-size: 100%; }
 .evidence-nav { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); }
 .evidence-nav [data-nav-out] { min-block-size: var(--density-control-compact); padding: var(--space-half) var(--space-2);
   font-size: var(--type-sm-size); }
@@ -93,6 +105,18 @@ button.evidence-version-chip:hover:enabled { background: var(--hover); }
 .evidence-preview-code { margin: 0; padding: var(--space-2); overflow: auto; max-block-size: 24rem;
   border: var(--line) solid var(--hairline); border-radius: var(--radius-sm); background: var(--inset); }
 .evidence-preview-code code { overflow-wrap: anywhere; white-space: pre-wrap; font-size: var(--type-sm-size); }
+.evidence-preview-table { max-block-size: 24rem; box-shadow: none; }
+.evidence-preview-table:focus-visible { box-shadow: var(--focus-ring); }
+.evidence-preview-table .lb-table { inline-size: max-content; min-inline-size: 100%; }
+.evidence-preview-table-count { margin: 0; }
+.evidence-preview-table .lb-table :is(th, td) {
+  min-inline-size: 8ch; max-inline-size: 36ch; white-space: pre-wrap;
+  overflow-wrap: anywhere; font-variant-numeric: var(--numeric);
+}
+.evidence-preview-original > summary {
+  cursor: pointer; min-block-size: var(--density-control); align-content: center; color: var(--subtle);
+}
+.evidence-preview-original > summary:hover { color: var(--text); }
 .evidence-preview-image { max-inline-size: 100%; block-size: auto; border: var(--line) solid var(--border);
   border-radius: var(--radius-sm); }
 .evidence-preview-sanitization, .evidence-preview-unavailable { overflow-wrap: anywhere; font-variant-numeric: var(--numeric); }
@@ -117,7 +141,8 @@ button.evidence-version-chip:hover:enabled { background: var(--hover); }
 
 @container (max-width: 48rem) {
   .evidence-columns { grid-template-columns: minmax(0, 1fr); }
-  .evidence-inspector { position: static; }
+  .evidence-inspector { position: static; scroll-margin-block-start: var(--space-7); }
+  .evidence-preview-table .lb-table :is(th, td) { padding-inline: var(--space-1); }
   /* The shared .cluster wraps; in column direction a wrapped item lands in a
      second column to the right and overflows the narrow viewport, so the
      toolbar stacks strictly in one column here. */

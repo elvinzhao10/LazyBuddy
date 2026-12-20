@@ -20,6 +20,17 @@ test('embedded documents preserve source and anchors while respecting the shell 
   assert.equal(view.element.querySelector('.document-source code').textContent, source);
 });
 
+test('a matching external plan title appears once and the original remains readable in Source mode', () => {
+  const source = '# My plan\n\n## Outcome\n\nComplete the review.';
+  const view = createDocumentView({ markdown: source, headingOffset: 2, contextTitle: 'My plan' });
+  const heading = view.element.querySelector('.document-context-anchor');
+  assert.equal(heading.id, 'my-plan');
+  assert.equal(heading.getAttribute('aria-hidden'), 'true');
+  assert.deepEqual([...view.element.querySelectorAll('.document-outline-desktop a')].map(link => link.textContent), ['Outcome']);
+  view.setMode('source');
+  assert.equal(view.element.querySelector('.document-source code').textContent, source);
+});
+
 const LONG_PLAN = `# LazySeries 1.4 delivery plan
 
 This original paragraph contains **strong context**, an [external reference](https://example.com/spec), and a path with an unbroken value abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz.

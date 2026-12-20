@@ -1,3 +1,48 @@
+# LazyBuddy v2.0.0
+
+LazySeries 2.0.0 unifies the family around native agent workflows and an interactive project workspace. The installation guide describes both the versioned release and checksummed local archive routes.
+
+## Why this major release
+
+The first generation established persistent plans and verification for coding. The 2.0 design extends that foundation to research, analysis, operations and technical delivery with a shared visual project model. It reduces the amount of explicit orchestration a model must handle: an agent can focus on the task, choose native collaboration when it pays off, and commit a titled visual result using a compact intent-level command. Human readers can inspect decisions, evidence and worker activity directly.
+
+The native host controls model choice, scheduling, permissions, peer communication and sessions. LazySeries supplies the project record, bounded visualization formats, routing guidance and evidence semantics across the six integrations.
+
+## Eval-driven fixes
+
+- Focused Canvas with responsive widget groups, category filtering, interactive chart periods, sortable comparisons and source-backed decisions.
+- Native visualization tool publishes one titled widget through the shared revision-checked project command, with automatic source binding checks and compact save receipts. Host-specific scheduling and handoffs share one coordination guide.
+- Lean verification that matches the task, including bounded worker telemetry and application-specific evidence.
+- Cohesive family documentation, native installation instructions, new example screenshots and recovery paths.
+
+## Measured efficiency
+
+In the matched synthetic research-to-build trial, GPT-5.4 through Magpie completed the guided Kimi session in 73.10 seconds (7/7 common checks plus native publication) versus 84.84 seconds (5/7 common checks) in the general session. The guided path used 18.1% fewer total input tokens including cache and 61.2% more uncached input. See the [workflow and benchmark guide](docs/reference/workflows-2.0.0.md) for the task, quality and cost tradeoffs.
+
+## Host capability matrix
+
+The 2.0 visual candidate passed the WorkBuddy 5.13.2 built-in browser, Canvas filtering and worker attempt inspection. Native CodeBuddy installation was tested in an isolated profile. Earlier hosted WorkBuddy and CodeBuddy evidence covers native worker tasks; live MCP Apps negotiation remains host-dependent. [Installation and host verification](docs/03-install-and-host-verification.md) · [Native routes](docs/reference/host-routes.md).
+
+## Migration and upgrade
+
+Keep the preceding release and its receipt. Verify the downloaded archive's SHA-256, select the native host route in the [installation guide](docs/03-install-and-host-verification.md), update through the supported durable lifecycle and reload the selected host. Use a disposable project to confirm discovery and browser access before upgrading active work. Project records and user settings are separate from the package.
+
+## Known risks
+
+Host readiness remains specific to the installed build, account access, native hooks and worker identity delivery. Package readiness cannot establish native activation and a successful model turn cannot establish all integration capabilities. Current Mainland host channels are the primary targets where editions differ. Retired editions are outside active 2.0 support.
+
+## Rollback
+
+Retain the previous immutable package and host installation receipt. Follow the existing lifecycle recovery route, then reopen the host session and verify the restored package. If a project has been edited during the trial, retain its source history and state; rollback of the package does not imply rollback of project content.
+
+## Prior release notes
+
+# LazyBuddy v1.4.2
+
+Local release candidates with edited Canvas widgets, adaptive native collaboration, bounded worker telemetry and title-based structured source updates. The five working native browser routes passed open and reload; TRAE remained compatibility-only. Hosted tests and package acceptance had independent evidence.
+
+## Earlier release notes
+
 # LazyBuddy v1.4.1
 
 Released **2026-11-01**. Better verification history, resumable work, and app-specific integration.

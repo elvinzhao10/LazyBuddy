@@ -64,8 +64,8 @@ def test_stale_shell_snapshot_cannot_overwrite_concurrent_commit(tmp_path: Path)
     shim.chmod(0o755)
     env = environment(tmp_path)
     env["PATH"] = str(binary) + os.pathsep + env["PATH"]
-    # When update-task tries to commit bytes prepared before the other writer.
-    result = subprocess.run(["bash", str(PLUGIN / "scripts/state/update-task.sh"), "probe", "T1", "done"],
+    # When checkpoint tries to commit bytes prepared before the other writer.
+    result = subprocess.run(["bash", str(PLUGIN / "scripts/state/checkpoint.sh"), "probe"],
                             env=env, capture_output=True, text=True, timeout=15)
     # Then its stale write is rejected while the concurrent state and revision survive.
     assert marker.exists()

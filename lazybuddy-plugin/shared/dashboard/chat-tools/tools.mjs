@@ -9,9 +9,11 @@
 // question, never an action (IO-1/IO-3).
 import { CAPABILITY_OPERATIONS, SOURCE_OPERATIONS, assertProjectCommand,
   ProjectContractError } from '../../project/contract.mjs';
-import { ProjectBridgeError, executeProjectCommand, readProject } from '../../project/cli.mjs';
+import { ProjectBridgeError, executeProjectCommand, readProject, discoverProject, readProjectSource } from '../../project/cli.mjs';
 
-export const CHAT_TOOL_ACTIONS = Object.freeze([...CAPABILITY_OPERATIONS, ...SOURCE_OPERATIONS, 'project.context']);
+import { visualizeProject } from '../../project/source-edit/visualize.mjs';
+
+export const CHAT_TOOL_ACTIONS = Object.freeze([...CAPABILITY_OPERATIONS, ...SOURCE_OPERATIONS, 'project.context', 'project.visualize']);
 
 const notInitialized = action => ({
   schema_version: 1, status: 'not_initialized', operation: action,
@@ -90,7 +92,23 @@ export async function executeProjectTool({ projectRoot, projectId, actor, action
   }
   const envelope = outcome => ({ schema_version: 1, tool: 'project', action, route: 'shared-command-route',
     delivery: deliveryReceipt(), ...outcome });
+  if (action === 'project.visualize') {
+    const binding = { projectRoot, projectId, actor };
+    try {
+      const result = await visualizeProject({ projectId, request,
+        discover: () => discoverProject({ projectRoot, actor }),
+        readSource: sourceId => readProjectSource(binding, sourceId),
+        execute: command => executeProjectCommand(binding, command) });
+      return { schema_version: 1, tool: 'visualize', result: { status: 'ok', ...result } };
+    } catch (error) { return { schema_version: 1, tool: 'visualize', result: typedFailure(action, error) }; }
+  }
   if (action === 'project.context') {
+    if (projectId === undefined || projectId === '') {
+      try {
+        const discovery = await discoverProject({ projectRoot, actor });
+        return envelope({ result: { schema_version: 1, status: 'ok', operation: action, initialized: true, ...discovery } });
+      } catch (error) { return envelope({ result: typedFailure(action, error) }); }
+    }
     let snapshot;
     try { snapshot = await readProject({ projectRoot, projectId, actor }); }
     catch (error) { return envelope({ result: typedFailure(action, error) }); }

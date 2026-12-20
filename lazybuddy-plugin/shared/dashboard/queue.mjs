@@ -1,3 +1,4 @@
+import { realpathSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ContractError, parseContract } from './contracts/parse.mjs';
@@ -13,7 +14,7 @@ export function queueBridge(action, options, request = {}) {
   const input = JSON.stringify(request);
   if (Buffer.byteLength(input) > limit) throw new ContractError('INPUT_TOO_LARGE');
   return new Promise((resolve, reject) => {
-    const child = spawn(options.python ?? 'python3', argv, { stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(options.python ?? (process.env.LAZYSERIES_PROJECT_PYTHON || 'python3'), argv, { stdio: ['pipe', 'pipe', 'pipe'] });
     let stdout = ''; let stderr = ''; let overflow = false;
     const timer = setTimeout(() => child.kill('SIGKILL'), 45000);
     const capture = (field, data) => {
@@ -67,7 +68,10 @@ async function main(argv) {
     default: throw new ContractError('UNKNOWN_ACTION');
   }
 }
-if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+if (import.meta.main ?? (process.argv[1] && (
+  pathToFileURL(process.argv[1]).href === import.meta.url
+  || pathToFileURL(realpathSync(process.argv[1])).href === import.meta.url
+))) {
   main(process.argv.slice(2)).then(value => process.stdout.write(`${JSON.stringify(value)}\n`))
     .catch(error => { process.stderr.write(`${error.message}\n`); process.exitCode = 65; });
 }

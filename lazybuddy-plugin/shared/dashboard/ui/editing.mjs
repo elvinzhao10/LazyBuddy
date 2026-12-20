@@ -46,6 +46,10 @@ function option(value, label = value) { const node = document.createElement('opt
 
 export function createPlanningEditor({ snapshot, onCommand, initialDraft = null, onDraftChange = () => {} }) {
   let current = snapshot; let taskId = snapshot.tasks[0]?.id ?? null; let dirty = false; let queueDirty = false; let queueEdit = null; let readOnlyReason = null;
+  let taskOptionsKey;
+  let queueKey;
+  let saving = false;
+  let statusBeforeReadOnly = '';
   const root = element('section', 'planning-editor panel stack'); root.dataset.testid = 'criterion-editor';
   const status = element('p', 'edit-status meta', 'Select a task to edit future planning.'); status.dataset.testid = 'edit-status'; status.setAttribute('role', 'status');
   const taskSelect = document.createElement('select'); taskSelect.setAttribute('aria-label', 'Task');
@@ -67,6 +71,7 @@ export function createPlanningEditor({ snapshot, onCommand, initialDraft = null,
   const queueSubmit = button('Create queued plan');
   queueSubmit.dataset.action = 'queue-create';
   const queueCancel = button('Cancel edit'); queueCancel.dataset.action = 'queue-cancel'; queueCancel.hidden = true;
+  const queueList = element('ol', 'queue-edit-list');
   const dependencyGrid = element('div', 'editor-grid');
   const scenarioGrid = element('div', 'editor-grid');
   const actions = element('div', 'cluster');
@@ -96,16 +101,26 @@ export function createPlanningEditor({ snapshot, onCommand, initialDraft = null,
     dirty = false; preview();
   }
   function tasks() {
-    const value = taskId; taskSelect.replaceChildren(...current.tasks.map(task => option(task.id, task.title)));
+    const options = current.tasks.map(task => [task.id, task.title]);
+    const key = JSON.stringify(options);
+    if (key === taskOptionsKey) return;
+    taskOptionsKey = key;
+    const value = taskId; taskSelect.replaceChildren(...options.map(([id, title]) => option(id, title)));
     if (current.tasks.some(task => task.id === value)) taskSelect.value = value;
   }
   taskSelect.addEventListener('change', () => { taskId = taskSelect.value; dirty = false; load(true); });
   async function send(command, message) {
     if (readOnlyReason) { status.textContent = `Read only: ${readOnlyReason}`; return; }
+    if (saving) return;
+    saving = true;
     submit.disabled = true; queueSubmit.disabled = true; status.textContent = 'Saving…';
-    try { const result = await onCommand(command); status.textContent = result.status === 'pending_agent' ? 'Pending agent acknowledgement. Draft saved.' : `${message}: ${result.status}.`; if (!command.operation.endsWith('_queued_plan')) dirty = false; return result; }
-    catch (error) { status.textContent = `${error.status === 409 ? 'Conflict' : 'Rejected'}: ${error.message}. Draft retained.`; }
-    finally { submit.disabled = false; queueSubmit.disabled = false; }
+    try { const result = await onCommand(command); commandStatus(result.status === 'pending_agent' ? 'Pending agent acknowledgement. Draft saved.' : `${message}: ${result.status}.`); if (!command.operation.endsWith('_queued_plan')) dirty = false; return result; }
+    catch (error) { commandStatus(`${error.status === 409 ? 'Conflict' : 'Rejected'}: ${error.message}. Draft retained.`); }
+    finally { saving = false; submit.disabled = Boolean(readOnlyReason); queueSubmit.disabled = Boolean(readOnlyReason); }
+  }
+  function commandStatus(message) {
+    if (readOnlyReason) statusBeforeReadOnly = message;
+    else status.textContent = message;
   }
   submit.addEventListener('click', async () => {
     const task = selectedTask(); if (!task) return;
@@ -158,21 +173,23 @@ export function createPlanningEditor({ snapshot, onCommand, initialDraft = null,
     if (await send(command, queueEdit ? 'Queued plan saved' : 'Queued plan created')) clearQueueDraft();
   });
   function renderQueue() {
-    const focusedField = document.activeElement?.dataset?.field;
-    const queueActions = element('div', 'cluster'); queueActions.append(queueSubmit, queueCancel);
-    queueRoot.replaceChildren(element('h3', '', 'Project queue'), field('Plan ID', queueId), field('Title', queueTitle), field('Priority', queuePriority), field('Readiness', queueReadiness), queueActions);
-    const list = element('ol', 'queue-edit-list');
-    current.queue.forEach((plan, index) => {
+    const key = JSON.stringify(current.queue);
+    if (key === queueKey) return false;
+    queueKey = key;
+    queueList.replaceChildren(...current.queue.map((plan, index) => {
       const row = element('li', 'cluster spread'); row.dataset.planId = plan.id; row.append(element('span', '', `${plan.title} · ${plan.readiness} · priority ${plan.priority}`));
       const controls = element('span', 'cluster');
       const edit = button('Edit', () => editQueuePlan(plan));
       const up = button('Move up', () => { if (!index) return; const ids = current.queue.map(item => item.id); [ids[index - 1], ids[index]] = [ids[index], ids[index - 1]]; send(planningCommand(current, 'queue', 'reorder_queued_plan', { plan_ids: ids }), 'Queue reordered'); });
       edit.dataset.action = 'queue-edit'; up.dataset.action = 'queue-up';
-      controls.append(edit, up); row.append(controls); list.append(row);
-    });
-    queueRoot.append(list);
-    if (focusedField?.startsWith('queue-')) root.querySelector(`[data-field="${CSS.escape(focusedField)}"]`)?.focus();
+      controls.append(edit, up); row.append(controls);
+      return row;
+    }));
+    return true;
   }
+  const queueActions = element('div', 'cluster'); queueActions.append(queueSubmit, queueCancel);
+  queueRoot.append(element('h3', '', 'Project queue'), field('Plan ID', queueId), field('Title', queueTitle),
+    field('Priority', queuePriority), field('Readiness', queueReadiness), queueActions, queueList);
   root.append(element('header', 'stack', ''), field('Task', taskSelect), field('Priority', priority), dependencyGrid, impact,
     field('Criterion ID', criterionId), field('Requirement', requirement), scenarioGrid, actions, status, queueRoot);
   root.firstChild.append(element('h2', '', 'Planning edits'), element('p', 'meta', 'Edits are saved to authority; they do not run or verify work.'));
@@ -195,6 +212,22 @@ export function createPlanningEditor({ snapshot, onCommand, initialDraft = null,
   }
   renderQueue();
   return { element: root, select(nextTaskId) { if (current.tasks.some(task => task.id === nextTaskId)) { taskId = nextTaskId; taskSelect.value = taskId; load(!dirty); } },
-    update(nextSnapshot, options = {}) { current = nextSnapshot; readOnlyReason = options.readOnlyReason ?? null; tasks(); if (!dirty) load(true); renderQueue(); for (const control of root.querySelectorAll('button,input,textarea,select')) control.disabled = Boolean(readOnlyReason); if (readOnlyReason) status.textContent = `Read only: ${readOnlyReason}`; },
+    update(nextSnapshot, options = {}) {
+      current = nextSnapshot;
+      const previousReason = readOnlyReason;
+      readOnlyReason = options.readOnlyReason ?? null;
+      tasks();
+      if (!dirty && !saving) load(true);
+      const queueChanged = renderQueue();
+      if (previousReason !== readOnlyReason) {
+        if (!previousReason) statusBeforeReadOnly = status.textContent;
+        status.textContent = readOnlyReason ? `Read only: ${readOnlyReason}` : statusBeforeReadOnly;
+      }
+      if (queueChanged || previousReason !== readOnlyReason) {
+        for (const control of root.querySelectorAll('button,input,textarea,select')) control.disabled = Boolean(readOnlyReason);
+      }
+      submit.disabled = Boolean(readOnlyReason) || saving;
+      queueSubmit.disabled = Boolean(readOnlyReason) || saving;
+    },
     getState() { return { ...draftState(), dirty: dirty || queueDirty, status: status.textContent }; } };
 }

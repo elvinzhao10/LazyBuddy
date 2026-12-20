@@ -20,7 +20,7 @@ export function previewProfile(relativePath) {
   if (extension === '.md' || extension === '.markdown') return { kind: 'markdown', mime: null };
   if (IMAGE_MIME.has(extension)) return { kind: 'image', mime: IMAGE_MIME.get(extension) };
   if (extension === '.json') return { kind: 'json', mime: 'application/json' };
-  if (extension === '.txt' || extension === '.log') return { kind: 'text', mime: 'text/plain' };
+  if (['.txt', '.log', '.csv', '.tsv'].includes(extension)) return { kind: 'text', mime: 'text/plain' };
   return { kind: null, mime: null };
 }
 
@@ -166,9 +166,9 @@ export async function renderArtifactPreview(root, entry, { readFile = readArtifa
     if (entry.bytes > PREVIEW_IMAGE_LIMIT) {
       return { ...base, kind: 'image', available: false, reason: 'image_too_large', total_bytes: entry.bytes };
     }
-    const { bytes } = await readFile(root, entry.path, PREVIEW_IMAGE_LIMIT);
+    const { bytes, sha256 = sha256Bytes(bytes) } = await readFile(root, entry.path, PREVIEW_IMAGE_LIMIT);
     return { ...base, kind: 'image', available: true,
-      image: { mime: profile.mime, bytes: bytes.length, sha256: sha256Bytes(bytes),
+      image: { mime: profile.mime, bytes: bytes.length, sha256,
         data_url: `data:${profile.mime};base64,${bytes.toString('base64')}` } };
   }
   const { bytes } = await readFile(root, entry.path, ARTIFACT_FILE_LIMIT);

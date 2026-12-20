@@ -8,80 +8,268 @@
 .overview-operations .cluster { gap: var(--space-1); }
 .overview-problems li { overflow-wrap: anywhere; }
 
-/* T14 Overview — a scannable dashboard tab, not a document. Hero status card,
-   native attention list, compact metric tiles and the first-class macro map,
-   entirely on the v2 tokens: type rides --type-*, spacing the 8-pt --space-*
-   grid and the density gutters, radii --radius-*, motion --motion-* with
-   --motion-ease. No color literals; the only frozen v1 aliases consumed are
-   the ones with no v2 equivalent (--line --control-edge --hover --selected
-   --state inks through the shared [data-state] plumbing --card-min
-   --inspector). Motion is feedback only; reduced-motion collapses the token
-   durations the few transitions reference. */
-
-.overview-view { display: grid; gap: var(--space-3); }
-/* The grid owns the rhythm; the shared section margins must not double it. */
-.overview-view > section, .overview-view > article, .overview-view > aside,
-.overview-view section > section { margin-block-start: 0; }
-
-/* -- Hero status card ------------------------------------------------- */
-
-.overview-hero { gap: var(--space-2); }
-.overview-hero-title { margin: 0; }
-.overview-hero-identity { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-half); margin: 0; max-inline-size: none; }
-.overview-hero-status { gap: var(--space-1); }
-.overview-hero-status h3 { margin: 0; }
-.overview-sentence-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-half); margin: 0; max-inline-size: none; }
-/* Clause chips are primary interactive targets: 44px hit area, chip visuals
-   carried by the statusChip inside, hover as the only extra feedback. */
-.overview-clause { display: inline-flex; align-items: center; min-block-size: var(--density-control);
-  padding: var(--space-half) var(--space-1); border: none; border-radius: var(--radius-full);
-  background: transparent; transition: background-color var(--motion-instant) var(--motion-ease); }
-.overview-clause:hover:enabled { background: var(--hover); }
-.overview-clause-note { display: inline-flex; align-items: center; }
-
-/* -- Attention queue (native list) ------------------------------------ */
-
-.overview-attention { gap: var(--space-2); }
-.overview-attention h2, .overview-metrics h2, .overview-map h2, .overview-lifecycle h2 { margin: 0; }
-.overview-attention-list { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
-.overview-attention-control { display: grid; gap: var(--space-half); inline-size: 100%; text-align: start;
-  padding: var(--density-gutter); min-block-size: var(--density-control);
-  background: var(--surface); border: var(--line) solid var(--border); border-radius: var(--radius-md);
-  transition: background-color var(--motion-instant) var(--motion-ease); }
-.overview-attention-more > summary { cursor: pointer; min-block-size: var(--control); display: flex; align-items: center; color: var(--muted); }
-.overview-attention-more[open] > summary { margin-block-end: var(--s2); }
-@media (min-width: 64rem) {
-  .overview-attention-list { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .overview-attention-row { display: flex; min-inline-size: 0; }
-  .overview-attention-control { align-content: start; }
+.overview-view {
+  --overview-disclosure-offset: calc(var(--space-1) - var(--space-3));
+  display: grid; gap: var(--space-3); min-inline-size: 0; container-type: inline-size;
 }
-.overview-attention-control:hover:enabled { background: var(--hover); }
-.overview-attention-title { font-weight: var(--weight-strong); overflow-wrap: anywhere; }
-.overview-attention-detail { margin: 0; max-inline-size: none; }
+.overview-view > section, .overview-view > article, .overview-view > aside,
+.overview-view section > section, .overview-worklist > section, .overview-evidence-content > section { margin-block-start: 0; }
 
-/* -- Plan lifecycle strip (V2-T4 decomposition) ------------------------ */
-/* Three interactive cells — one per declared display group. The count is a
-   tabular numeral; the fill width is the group's real share of declared
-   plans (zero renders an honest empty track). Every cell opens exactly its
-   group's plan records. */
-.overview-lifecycle { gap: var(--space-2); }
-.overview-lifecycle-cells { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-2); }
-.overview-lifecycle-cell { display: grid; gap: var(--space-half); justify-items: start; inline-size: 100%;
-  text-align: start; padding: var(--space-1) var(--space-2);
-  background: var(--surface); border: var(--line) solid var(--border); border-radius: var(--radius-md);
-  transition: background-color var(--motion-instant) var(--motion-ease); }
+/* Project identity and the next available action. */
+.overview-hero { min-inline-size: 0; padding-block-end: var(--space-1); }
+.overview-hero-head {
+  display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: var(--space-2);
+}
+.overview-hero-info { display: grid; gap: var(--space-half); min-inline-size: 0; }
+.overview-hero-title {
+  margin: 0; font-size: var(--type-xl-size); line-height: var(--type-xl-lh);
+  letter-spacing: -.035em; overflow-wrap: anywhere;
+}
+.overview-hero-identity {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-half) var(--space-1);
+  margin: 0; max-inline-size: none; overflow-wrap: anywhere;
+}
+.overview-hero-identity > span + span::before { content: '·'; margin-inline-end: var(--space-1); }
+.overview-hero-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); }
+.overview-hero-actions button { min-block-size: var(--density-control); }
+.overview-review {
+  color: var(--workspace-accent); background: var(--product-accent-soft); border-color: transparent;
+  font-weight: var(--weight-strong);
+}
+.overview-hero-status { margin-block-start: var(--space-1); }
+.overview-hero-status > summary {
+  cursor: pointer; color: var(--subtle); font-size: var(--type-sm-size);
+  inline-size: fit-content; min-block-size: var(--density-control); align-content: center;
+  text-underline-offset: var(--space-half);
+}
+.overview-hero-status > summary:hover { color: var(--text); text-decoration: underline; }
+.overview-hero-status[open] .overview-sentence-line { padding-block-start: var(--space-half); }
+.overview-sentence-line {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-half);
+  margin: 0; max-inline-size: none;
+}
+.overview-clause {
+  display: inline-flex; align-items: center; min-inline-size: 0; max-inline-size: 100%;
+  min-block-size: var(--density-control); padding: var(--space-half); white-space: normal;
+  border: none; border-radius: var(--radius-sm); background: transparent; text-align: start;
+}
+.overview-clause:hover:enabled { background: var(--hover); }
+.overview-clause-note { display: inline-flex; align-items: center; max-inline-size: 100%; }
+.overview-sentence-line .status { overflow-wrap: anywhere; }
+
+/* A single action leads, followed by openable plans and their distribution. */
+.overview-worklist {
+  display: grid; grid-template-columns: minmax(0, 1fr); align-items: start;
+  gap: var(--space-3); min-inline-size: 0;
+}
+.overview-attention { grid-column: 1 / -1; }
+.overview-attention, .overview-plan-preview, .overview-lifecycle {
+  display: grid; align-content: start; min-inline-size: 0;
+}
+.overview-worklist .overview-panel-heading, .overview-lifecycle > .overview-section-title {
+  min-block-size: var(--density-control); margin: 0; align-content: center;
+  padding-inline: var(--space-1);
+}
+.overview-panel-heading {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center; column-gap: var(--space-1);
+}
+.overview-browse {
+  min-block-size: var(--density-control); padding-inline: var(--space-1);
+  background: transparent; border-color: transparent; color: var(--workspace-accent);
+  font-size: var(--type-sm-size); font-weight: var(--weight-strong);
+}
+.overview-browse:hover:enabled { background: var(--hover); }
+.overview-section-title, .overview-metrics h2, .overview-map h2 {
+  margin: 0; font-size: var(--type-md-size); line-height: var(--type-md-lh);
+}
+.overview-attention-list, .overview-plan-list { display: grid; margin: 0; padding: 0; list-style: none; }
+.overview-plan-list { border-block-start: var(--line) solid var(--hairline); }
+.overview-attention-row + .overview-attention-row, .overview-plan-list > li + li {
+  min-inline-size: 0; border-block-start: var(--line) solid var(--hairline);
+}
+.overview-attention-control, .overview-plan-link {
+  display: grid; align-items: center; inline-size: 100%; text-align: start;
+  gap: var(--space-half) var(--space-2); padding: var(--space-1);
+  min-block-size: var(--density-control); background: transparent; border: none; border-radius: var(--radius-xs);
+  transition: background-color var(--motion-instant) var(--motion-ease);
+}
+.overview-attention-control { grid-template-columns: minmax(0, 1fr) auto; scroll-margin-block-start: var(--space-7); }
+.overview-worklist .overview-attention-control > .status {
+  grid-column: 1; grid-row: 1; justify-self: start; padding: 0; border: 0;
+  color: var(--state-ink, var(--subtle)); background: transparent; font-size: var(--type-xs-size);
+}
+.overview-attention-copy {
+  display: grid; grid-column: 1; grid-row: 2; gap: var(--space-half); min-inline-size: 0;
+}
+.overview-attention-control > .overview-row-arrow { grid-column: 2; grid-row: 1 / 3; }
+.overview-attention > ul > li:first-child .overview-attention-control {
+  padding: var(--space-2); border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--state-fill) 65%, var(--surface));
+}
+.overview-attention > ul > li:first-child .overview-attention-control:hover:enabled { background: var(--state-fill); }
+.overview-attention > ul > li:first-child .overview-attention-title { font-size: var(--type-md-size); }
+.overview-attention > ul > li:first-child .overview-row-arrow {
+  grid-row: 1; color: var(--state-ink); font-size: var(--type-sm-size); font-weight: var(--weight-strong);
+}
+.overview-attention > ul > li:first-child .overview-attention-copy { grid-column: 1 / -1; }
+.overview-attention > ul > li:nth-child(2) { border: none; }
+.overview-attention-more > summary {
+  padding-inline: var(--space-2); border-block-start: var(--line) solid var(--hairline);
+  cursor: pointer; min-block-size: var(--control); align-content: center; color: var(--muted);
+  font-size: var(--type-sm-size);
+}
+.overview-attention-control:hover:enabled, .overview-plan-link:hover:enabled { background: var(--hover); }
+.overview-attention-title, .overview-plan-name {
+  font-size: var(--type-sm-size); overflow-wrap: anywhere; white-space: normal;
+}
+.overview-attention-title { font-weight: var(--weight-strong); }
+.overview-attention-detail { margin: 0; max-inline-size: none; overflow-wrap: anywhere; white-space: normal; }
+.overview-attention[data-pending='false'] {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 0 var(--space-1); padding: var(--space-1);
+}
+.overview-attention[data-pending='false'] > .overview-panel-heading {
+  min-block-size: auto; padding-inline: 0;
+}
+.overview-clear-note {
+  display: flex; align-items: center; gap: var(--space-1); margin: 0;
+  max-inline-size: 100%; overflow-wrap: normal;
+}
+.overview-clear-note::before {
+  content: ''; flex: none; inline-size: var(--space-1); block-size: var(--space-1);
+  background: var(--subtle); border-radius: var(--radius-full);
+}
+.overview-plan-link { grid-template-columns: minmax(0, 1fr) auto auto; gap: var(--space-1); }
+.overview-canvas-link .overview-row-arrow {
+  color: var(--workspace-accent); font-size: var(--type-sm-size); font-weight: var(--weight-strong);
+}
+.overview-canvas-link .overview-plan-name { font-weight: var(--weight-strong); }
+.overview-worklist .overview-canvas-link .status[data-lifecycle="active"] {
+  background: var(--workspace-selection); color: var(--workspace-accent);
+}
+/* A ready visual plan is the primary plan action, without duplicating a list row. */
+.overview-plan-link.overview-canvas-featured {
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-half) var(--space-2);
+  padding: var(--space-2);
+  border: var(--line) solid var(--hairline);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--workspace-selection) 60%, var(--surface));
+}
+.overview-canvas-featured > .overview-plan-name {
+  grid-area: 1 / 1;
+  font-size: var(--type-lg-size);
+  line-height: var(--type-lg-lh);
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.overview-canvas-featured > .overview-plan-status { grid-area: 2 / 1; justify-self: start; }
+.overview-canvas-featured > .overview-row-arrow { grid-area: 1 / 2 / 3; }
+.overview-plan-link.overview-canvas-featured:hover:enabled { background: var(--workspace-selection); }
+.overview-plan-link:hover:enabled .overview-row-arrow,
+.overview-attention-control:hover:enabled .overview-row-arrow { color: var(--workspace-accent); }
+.overview-plan-link > .overview-plan-name { grid-area: 1 / 1; }
+.overview-worklist .overview-plan-status.status {
+  text-transform: capitalize; gap: var(--space-half); border: none;
+  padding: var(--space-half) var(--space-1); font-size: var(--type-xs-size);
+}
+.overview-plan-status:is([data-lifecycle='planned'],[data-lifecycle='draft']) {
+  --state-ink: var(--stale-ink); --state-fill: var(--stale-fill);
+}
+.overview-delivery {
+  display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between;
+  gap: var(--space-1); padding: var(--space-1); margin-block-end: var(--space-1);
+  color: var(--subtle); background: transparent; border: none; text-align: start;
+  font-size: var(--type-sm-size); font-variant-numeric: var(--numeric);
+}
+.overview-delivery strong { color: var(--text); }
+.overview-delivery .overview-lifecycle-track { block-size: var(--space-half); }
+.overview-delivery .overview-lifecycle-track[data-state='active'] { --state-ink: var(--workspace-accent); }
+.overview-row-arrow { color: var(--subtle); font-size: var(--type-lg-size); line-height: 1; }
+.overview-plan-preview .overview-plan-empty {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: var(--space-2); padding: var(--space-2) var(--space-1);
+  border-block-start: var(--line) solid var(--hairline);
+}
+.overview-plan-empty .stack { gap: var(--space-half); }
+.overview-plan-empty .stack > * { margin: 0; }
+.overview-plan-empty button { min-block-size: var(--density-control); }
+@container (min-width: 43rem) {
+  .overview-worklist:has(.overview-lifecycle) { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+  .overview-lifecycle { border-inline-start: var(--line) solid var(--hairline); padding-inline-start: var(--space-3); }
+  .overview-attention > ul > li:first-child .overview-attention-control {
+    grid-template-columns: auto minmax(0, 1fr) auto; border-radius: var(--radius-control);
+  }
+  .overview-attention > ul > li:first-child .overview-attention-copy { grid-area: 1 / 2; }
+  .overview-attention > ul > li:first-child .overview-row-arrow { grid-column: 3; }
+}
+@container (max-width: 43rem) {
+  .overview-lifecycle { border-block-start: var(--line) solid var(--hairline); padding-block-start: var(--space-1); }
+}
+.overview-lifecycle { grid-template-columns: 32% minmax(0, 1fr); align-items: center; column-gap: var(--space-1); }
+.overview-lifecycle > h2 { grid-column: 1 / -1; }
+.overview-lifecycle-figure {
+  position: relative; display: grid; justify-items: center; align-content: center;
+  justify-self: center; inline-size: min(100%, calc(var(--space-7) * 2)); aspect-ratio: 1;
+  font-variant-numeric: var(--numeric); line-height: var(--type-lg-lh);
+}
+.overview-lifecycle-figure strong { font-size: var(--type-lg-size); }
+.overview-lifecycle-figure svg {
+  position: absolute; inset: 0; inline-size: 100%; transform: rotate(-90deg); fill: none; stroke-width: 11;
+}
+.overview-lifecycle [data-group='active'] { --state-ink: var(--workspace-accent); }
+.overview-lifecycle [data-group='future'] { --state-ink: var(--subtle); }
+.overview-lifecycle [data-group='historical'] { --state-ink: var(--border); }
+.overview-lifecycle-figure circle {
+  stroke: var(--state-ink); transition: opacity var(--motion-fast) var(--motion-ease);
+}
+.overview-lifecycle:has(button[data-group="active"]:is(:hover,:focus-visible)) circle:not([data-group="active"]),
+.overview-lifecycle:has(button[data-group="future"]:is(:hover,:focus-visible)) circle:not([data-group="future"]),
+.overview-lifecycle:has(button[data-group="historical"]:is(:hover,:focus-visible)) circle:not([data-group="historical"]) {
+  opacity: .35;
+}
+.overview-lifecycle-cells { display: grid; }
+.overview-lifecycle[hidden] { display: none; }
+.overview-lifecycle-cell {
+  display: grid; grid-template-columns: minmax(0,1fr) minmax(2rem,26%) 3ch;
+  gap: var(--space-1); align-items: center; min-block-size: var(--density-control);
+  inline-size: 100%; text-align: start; padding: var(--space-half) var(--space-1);
+  background: transparent; border: none; border-radius: var(--radius-xs);
+  transition: background-color var(--motion-instant) var(--motion-ease);
+}
 .overview-lifecycle-cell:hover:enabled { background: var(--hover); }
-.overview-lifecycle-count { font-size: var(--type-lg-size); line-height: var(--type-lg-lh); font-weight: var(--weight-strong);
-  font-variant-numeric: var(--numeric); }
-.overview-lifecycle-label { font-size: var(--type-sm-size); color: var(--subtle); text-transform: capitalize; }
-.overview-lifecycle-track { inline-size: 100%; block-size: var(--space-half); display: flex; border-radius: var(--radius-full);
-  background: var(--inset); overflow: hidden; }
-.overview-lifecycle-fill { block-size: 100%; border-radius: var(--radius-full); background: var(--state-ink, var(--border)); }
+.overview-lifecycle-count {
+  grid-column: 3; grid-row: 1; justify-self: end;
+  font-size: var(--type-sm-size); font-weight: var(--weight-strong);
+  font-variant-numeric: var(--numeric);
+}
+.overview-lifecycle-label {
+  display: flex; align-items: center; gap: var(--space-1);
+  grid-column: 1; grid-row: 1; font-size: var(--type-sm-size); color: var(--text);
+}
+.overview-lifecycle-label::before {
+  content: ''; flex: none; inline-size: var(--space-1); block-size: var(--space-1);
+  background: var(--state-ink); border-radius: var(--radius-full);
+}
+.overview-lifecycle-track {
+  appearance: none; grid-column: 2; grid-row: 1; inline-size: 100%; block-size: var(--space-half); border: 0;
+  border-radius: var(--radius-full); background: var(--inset); overflow: hidden;
+}
+.overview-lifecycle-track::-webkit-progress-bar { background: var(--inset); }
+.overview-lifecycle-track::-webkit-progress-value { background: var(--state-ink, var(--subtle)); }
+.overview-lifecycle-track::-moz-progress-bar { background: var(--state-ink, var(--subtle)); }
 
 /* -- Metric tiles ------------------------------------------------------ */
 
-.overview-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(var(--card-min), 100%), 1fr)); gap: var(--space-2); }
-.overview-tile { justify-items: start; transition: background-color var(--motion-instant) var(--motion-ease); }
+.overview-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(var(--card-min), 100%), 1fr)); }
+.overview-tile { justify-items: start; align-content: start; padding: var(--space-2); border: none; border-radius: var(--radius-xs);
+  box-shadow: none; transition: background-color var(--motion-instant) var(--motion-ease); }
+.overview-tiles { gap: var(--line); background: var(--hairline);
+  border: var(--line) solid var(--hairline); border-radius: var(--radius-md); overflow: hidden; }
+.overview-attention-control:focus-visible, .overview-plan-link:focus-visible, .overview-delivery:focus-visible,
+.overview-lifecycle-cell:focus-visible, .overview-tile:focus-visible { outline: calc(var(--line) * 2) solid var(--focus);
+  outline-offset: calc(var(--line) * -2); }
 button.overview-tile { inline-size: 100%; text-align: start; }
 button.overview-tile:hover:enabled { background: var(--hover); }
 .overview-tile-detail { max-inline-size: 100%; }
@@ -89,23 +277,41 @@ button.overview-tile:hover:enabled { background: var(--hover); }
    aria-hidden decoration under the visible tabular figure. */
 .overview-microbar { display: flex; inline-size: 100%; block-size: var(--space-half); gap: var(--space-half);
   border-radius: var(--radius-full); overflow: hidden; }
-.overview-microbar-segment { block-size: 100%; min-inline-size: var(--space-half); background: var(--state-ink, var(--border)); }
+.overview-microbar-segment { flex: 0 0 0; block-size: 100%; background: var(--state-ink, var(--border)); }
 
-/* -- Macro map (first-class) ------------------------------------------- */
+/* -- Supporting detail ------------------------------------------------ */
 
-.overview-map { gap: var(--space-2); }
-/* The embedding replaces the spike's own breadcrumb head with this section's
-   heading; the selector targets only the direct spike child so the shell's
-   live compaction (which relocates .spike-head into its context disclosure)
-   still shows it there. */
+.overview-view > .run-monitor[hidden] { display: none; }
+.overview-disclosure { min-inline-size: 0; border-block-start: var(--line) solid var(--hairline); }
+.overview-disclosure > summary, .overview-hero-status > summary {
+  display: flex; align-items: center; gap: var(--space-1); list-style: none;
+}
+.overview-disclosure > summary { cursor: pointer; min-block-size: var(--density-control); }
+.overview-view details:is(.overview-disclosure,.overview-hero-status) > summary::-webkit-details-marker { display: none; }
+.overview-view details:is(.overview-disclosure,.overview-hero-status) > summary::before {
+  content: ''; flex: none; color: var(--subtle);
+  inline-size: var(--space-half); block-size: var(--space-half);
+  border-inline-end: var(--line) solid currentColor; border-block-start: var(--line) solid currentColor;
+  transform: rotate(45deg);
+}
+.overview-view details:is(.overview-disclosure,.overview-hero-status)[open] > summary::before { transform: rotate(135deg); }
+.overview-disclosure > summary:hover { color: var(--workspace-accent); }
+.overview-disclosure > summary > h2 { display: inline; margin-inline-start: var(--space-half);
+  font-size: var(--type-md-size); line-height: var(--type-md-lh); }
+.overview-disclosure[open] > summary { margin-block-end: var(--space-1); }
+.overview-map + .overview-evidence { margin-block-start: var(--overview-disclosure-offset); }
 .overview-map > .project-spike > .spike-head { display: none; }
+.overview-map .spike-toolbar .spike-status { flex-basis: 100%; }
+.overview-map .spike-legend-details > summary { cursor: pointer; }
+.overview-evidence-content { display: grid; gap: var(--space-3); }
+.overview-project-signals { display: grid; gap: var(--space-1); }
 
 /* -- Freshness line (V2-T4 decomposition) ------------------------------- */
 /* One compact meta line of observed freshness facts closing the dashboard:
    revisions, git observation, plan source freshness, stale references. */
 .overview-freshness { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); margin: 0;
-  max-inline-size: none; padding: var(--space-1) var(--space-2);
-  border: var(--line) solid var(--hairline); border-radius: var(--radius-md); }
+  max-inline-size: none; padding-block: var(--space-1);
+  border-block-start: var(--line) solid var(--hairline); }
 
 /* -- Contributing records (adopted into the shell dock) ---------------- */
 
@@ -125,10 +331,45 @@ button.overview-tile:hover:enabled { background: var(--hover); }
 .overview-record-id { font-family: var(--mono); font-size: var(--type-sm-size); overflow-wrap: anywhere; text-align: start; }
 .overview-record-route { flex-shrink: 0; }
 
-/* Narrow: the sticky records rail goes static and full-width; tiles and the
-   attention list already stack through their auto-fit/grid tracks, and the
-   lifecycle strip stacks its cells. */
 @media (max-width: 44rem) {
   .overview-records { position: static; max-inline-size: none; }
-  .overview-lifecycle-cells { grid-template-columns: minmax(0, 1fr); }
 }
+@container (max-width: 27rem) {
+  .overview-hero-title { font-size: var(--type-lg-size); }
+  .overview-plan-link { gap: var(--space-half) var(--space-1); }
+  .overview-canvas-link { grid-template-columns: minmax(0, 1fr) auto; }
+  .overview-canvas-link .overview-plan-status { grid-area: 2 / 1; justify-self: start; }
+  .overview-canvas-link .overview-row-arrow { grid-area: 1 / 2 / 3; }
+}
+@container (max-width: 20rem) {
+  .overview-lifecycle-cell { grid-template-columns: minmax(0, 1fr) auto; }
+  .overview-lifecycle-count { grid-column: 2; }
+  .overview-lifecycle-cell .overview-lifecycle-track { display: none; }
+}
+@container (max-width: 18rem) {
+  .overview-panel-heading { column-gap: var(--space-half); }
+  .overview-plan-link { grid-template-columns: minmax(0, 1fr) auto; }
+  .overview-plan-link > .overview-plan-status { grid-area: 2 / 1; justify-self: start; }
+  .overview-plan-link > .overview-row-arrow { grid-area: 1 / 2 / 3; }
+  .overview-lifecycle { grid-template-columns: minmax(0, 1fr); }
+  .overview-lifecycle-figure { inline-size: calc(var(--space-7) + var(--space-4)); }
+}
+@container (max-width: 13rem) {
+  .overview-plan-preview .overview-panel-heading { grid-template-columns: auto minmax(0, 1fr); }
+  .overview-browse { grid-column: 1 / -1; justify-self: start; padding-inline: 0; }
+}
+
+/* First visual plan preview includes its bounded source-authored measures and choice. */
+.overview-canvas-featured > .overview-canvas-summary { grid-area: 3 / 1 / 4 / 3; min-inline-size: 0; display: grid; gap: var(--space-1); margin-block-start: var(--space-1); padding-block-start: var(--space-1); border-block-start: var(--line) solid var(--hairline); }
+.overview-canvas-metrics { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,7rem),1fr)); gap: var(--space-1); }
+.overview-canvas-metric { display: grid; gap: var(--space-half); min-inline-size: 0; overflow-wrap: anywhere; }
+.overview-canvas-metric > strong { font-size: var(--type-lg-size); font-variant-numeric: var(--numeric); line-height: var(--type-lg-lh); }
+.overview-canvas-unit { font-size: var(--type-xs-size); color: var(--subtle); font-weight: var(--regular); margin-inline-start: var(--space-half); }
+.overview-canvas-decision { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-half) var(--space-1); overflow-wrap: anywhere; }
+.overview-canvas-decision strong { color: var(--text); font-size: var(--type-sm-size); }
+
+.overview-plan-link.overview-canvas-featured { background: transparent; border: 0; border-block: var(--line) solid var(--hairline); border-radius: var(--radius-flat); padding: var(--space-1); }
+.overview-plan-link.overview-canvas-featured:hover:enabled { background: var(--hover); }
+.overview-canvas-featured > .overview-canvas-summary { border-color: var(--hairline); }
+.overview-canvas-featured > .overview-plan-name { font-size: var(--type-lg-size); letter-spacing: -.015em; }
+.overview-attention > ul > li:first-child .overview-attention-control { border-radius: var(--radius-sm); border-inline-start: calc(2 * var(--line)) solid var(--state-ink); background: color-mix(in srgb,var(--state-fill) 35%,var(--surface)); }

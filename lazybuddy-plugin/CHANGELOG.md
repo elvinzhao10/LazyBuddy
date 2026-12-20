@@ -1,5 +1,17 @@
 # LazyBuddy Plugin Changelog
 
+## [2.0.0] — Release candidate
+
+- Visual project workspace for engineering, research and operations.
+- Adaptive native collaboration with structured, editable visualizations.
+- Updated setup, onboarding and release documentation.
+
+## [1.4.2] — Release candidate
+
+- Refined visual Canvas with editable metrics and multi-series trends.
+- Adaptive native collaboration and scoped verification; bounded worker observations.
+- Local release candidates pending publication.
+
 ## [1.4.1] — 2026-11-01
 
 Prepare the combined verification/history/scale release, native adapter guidance and consistent runtime/MCP identities. See the root release notes and 1.4.1 integration guide. Model-driven host acceptance remains deferred.

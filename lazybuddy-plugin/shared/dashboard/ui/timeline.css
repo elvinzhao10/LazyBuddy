@@ -38,7 +38,11 @@
 .execution-join-strip h4 { margin: 0; font-size: var(--body); }
 .execution-join-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
 .execution-join-text { overflow-wrap: anywhere; }
-.execution-notes { display: grid; gap: var(--s1); margin: 0; padding: var(--s2) 0 0 var(--s4); list-style: none; }
+.execution-timeline-summary { margin: 0; font-variant-numeric: tabular-nums; }
+.execution-timeline-details { border-block-start: var(--line) solid var(--border); min-inline-size: 0; }
+.execution-timeline-details > summary { min-block-size: var(--control); padding: var(--s2) 0; cursor: pointer; }
+.execution-notes { display: grid; gap: var(--s1); margin: 0; padding: var(--s2) var(--s3); list-style: none;
+  max-block-size: 12rem; overflow: auto; overflow-wrap: anywhere; }
 
 @container (max-width: 44rem) {
   .execution-axis { inline-size: 100%; margin-inline-start: 0; }

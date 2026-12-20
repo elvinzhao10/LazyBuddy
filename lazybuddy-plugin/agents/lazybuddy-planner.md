@@ -17,7 +17,7 @@ disallowedTools:
   - Write
   - Edit
 skills:
-  - ulw-plan
+  - lazy-ulw-plan
 ---
 
 # lazybuddy-planner (Prometheus)

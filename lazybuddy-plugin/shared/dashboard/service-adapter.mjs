@@ -8,6 +8,7 @@ import { executeProjectCommand, readProject, readProjectSource } from '../projec
 import { assessPlanTransition } from '../project/plans/lifecycle.mjs';
 import { collectLocalGitFacts } from '../project/git-observation/local.mjs';
 import { buildArtifactIndex } from '../project/artifacts/index.mjs';
+import { renderRegisteredPreview } from '../project/artifacts/registered-preview.mjs';
 import { renderArtifactPreview } from '../project/artifacts/preview.mjs';
 import { architectureFixture } from './ui/architecture-model.mjs';
 import { evidenceFixture } from './ui/evidence-model.mjs';
@@ -15,6 +16,7 @@ import { gitDetailModel, metricsDetailModel } from './ui/git-metrics-model.mjs';
 import { readProjectObservations, recordProjectObservations } from './adapters/observations.mjs';
 import { collectProjectHealth } from './adapters/health.mjs';
 import { runtimeTelemetry, attachCostHistory } from './adapters/telemetry.mjs';
+import { readNativeWorkers } from './adapters/native-workers.mjs';
 import { assertAdmissionForTransition, recheckProjectAdmission } from './adapters/admission.mjs';
 import { queryCheckpointHistory } from './ui/checkpoint-history.mjs';
 const packageMetadata = createRequire(import.meta.url)('../../tooling/package.json');
@@ -48,13 +50,17 @@ export const buddyAuthority = Object.freeze({
     { projectRoot: options.projectRoot, projectId: options.projectId }, actor, request),
   readProjectObservations: options => readProjectObservations(options),
   readProjectHealth: (options, actor) => collectProjectHealth(options, actor),
-  readProjectTelemetry: async (options, actor) => {
-    const project = await readProject({ projectRoot: options.projectRoot, projectId: options.projectId, actor });
+  readProjectTelemetry: async (options, actor, snapshot) => {
+    const project = snapshot ?? await readProject({ projectRoot: options.projectRoot, projectId: options.projectId, actor });
     let run = null; let error = null;
     try { if (options.runId) run = buddyAuthority.project(await readInput(options)); }
     catch (failure) { if (failure.code !== 'RUN_NOT_BOUND') error = failure.code ?? 'RUN_READ_FAILED'; }
-    return attachCostHistory(runtimeTelemetry(project, run, error), { runtime: 'LazyBuddy',
-      readFile: (reference, limit) => safeRead(options.projectRoot, reference, limit) });
+    const [telemetry, nativeWorkers] = await Promise.all([
+      attachCostHistory(runtimeTelemetry(project, run, error), { runtime: 'LazyBuddy',
+        readFile: (reference, limit) => safeRead(options.projectRoot, reference, limit) }),
+      readNativeWorkers(options.projectRoot, '.lazybuddy/native-subagent-events.jsonl', safeRead),
+    ]);
+    return { ...telemetry, native_workers: nativeWorkers };
   },
   recordProjectObservations: (options, actor, records) => recordProjectObservations(options, records),
   readProjectArchitecture: async (options, actor) => architectureFixture({
@@ -72,8 +78,11 @@ export const buddyAuthority = Object.freeze({
     const project = await readProject({ projectRoot: options.projectRoot, projectId: options.projectId, actor });
     return evidenceFixture({ index: await buildArtifactIndex(options.projectRoot, { snapshot: project }), snapshot: project });
   },
-  readProjectEvidencePreview: async (options, actor, artifactId) => {
+  readProjectEvidencePreview: async (options, actor, { artifact_id: artifactId, registered }) => {
     const project = await readProject({ projectRoot: options.projectRoot, projectId: options.projectId, actor });
+    if (registered) return renderRegisteredPreview(options.projectRoot, project, {
+      artifactId, safeRead, protectedPath: protectedServiceArtifact,
+    });
     const index = await buildArtifactIndex(options.projectRoot, { snapshot: project });
     const entry = index.entries.find(candidate => candidate.id === artifactId);
     if (!entry) throw new ServiceError('UNKNOWN_ARTIFACT', 404);

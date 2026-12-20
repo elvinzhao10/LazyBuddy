@@ -13,8 +13,9 @@ node lazybuddy-plugin/shared/dashboard/service.mjs status --project-root /privat
 node lazybuddy-plugin/shared/dashboard/service.mjs stop --project-root /private/tmp/dashboard-project --project-id project:demo --run-id demo
 ```
 
-The project must be canonical, contain an existing Buddy run, and have no
-symlink ancestors. The service binds literal `127.0.0.1`, always requests port 0,
+The project path must be canonical and have no symlink ancestors. Supply
+`--run-id` for a bound Buddy run or omit it for an initialized project.
+`open` starts or reuses the same service and includes manual browser routes. The service binds literal `127.0.0.1`, always requests port 0,
 and returns the actual URL and credential file location. Credential bytes never
 appear in CLI output or URLs. Per-binding mode-0700 storage contains a 0600
 credential and signed receipt. Status and stop validate signature, project/run,
@@ -113,8 +114,13 @@ routes come only from the committed `ui/asset-manifest.json`, and every read is
 bounded beneath the selected root. All other paths reject. The ordinary browser
 page asks for the access key stored at the credential-file path returned by the
 trusted service entry, sends it only as `X-Dashboard-Bootstrap` to
-`POST /api/session`, clears the field, and keeps the bearer in memory. Static
-responses use a restrictive CSP, no-store and nosniff.
+`POST /api/session` and clears the field. The browser keeps the expiring
+session bearer in memory and uses origin- and tab-scoped session storage to
+restore it after reload when the browser supports that storage. Restoration
+revalidates the bearer with the running service before loading project data.
+Expired or rejected sessions return to the access-key form. The bootstrap
+key is submitted once per connection. Static responses use a restrictive
+CSP, no-store and nosniff.
 
 `start --port <1..65535>` optionally reuses a previously observed loopback port.
 This lets the same open browser origin reconnect after a trusted stop/start. An

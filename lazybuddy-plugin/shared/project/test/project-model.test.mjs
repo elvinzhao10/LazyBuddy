@@ -96,6 +96,29 @@ function sourceReference(h, sourceId, anchorId = 'document') {
   return { source_id: sourceId, sha256: source.sha256, anchor_id: anchorId };
 }
 
+test('plan activity projects changed receipts, retains distinct transitions, and bounds the visible history', () => {
+  const h = continuityProject();
+  const original = byId(h.state.plans, 'plan:search');
+  const paused = h.apply('plan.transition', { plan_id: original.id, to_lifecycle: 'paused' }).receipt;
+  const abandoned = h.apply('plan.transition', { plan_id: original.id, to_lifecycle: 'abandoned',
+    reason: 'Rollout replaced' }).receipt;
+  const history = byId(h.snapshot().plans, original.id).activity;
+  assert.deepEqual(history.entries.slice(-2).map(item => [item.to_lifecycle, item.project_revision]),
+    [['paused', paused.revision], ['abandoned', abandoned.revision]]);
+  assert.equal(history.entries.at(-1).reason, 'Rollout replaced');
+  assert.ok(history.entries.every(item => !Object.hasOwn(item, 'payload')));
+
+  const plan = byId(h.state.plans, 'plan:export');
+  const { id, source, baseline_refs } = plan;
+  for (let i = 0; i < 28; i += 1) h.apply('plan.edit', { id, source, baseline_refs: i % 2 ? baseline_refs : [] });
+  const unchanged = h.apply('plan.edit', { id, source, baseline_refs });
+  assert.deepEqual(unchanged.receipt.changed_ids, []);
+  const edits = byId(h.snapshot().plans, id).activity;
+  assert.equal(edits.total, 29);
+  assert.equal(edits.entries.length, 25);
+  assert.equal(edits.entries.at(-1).project_revision, unchanged.receipt.revision - 1);
+});
+
 function baselineItems(h, definitions = ITEM_DEFINITIONS) {
   return definitions.map(item => ({
     id: item.id,

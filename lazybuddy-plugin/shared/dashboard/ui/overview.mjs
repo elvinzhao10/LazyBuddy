@@ -1,43 +1,26 @@
-// T14 Overview view — a scannable dashboard tab, not a document. Pure
-// presentation over the read-only projection adapter (overview-fixture.mjs):
-// a hero status card (project identity plus the traceable status sentence as
-// designed chips, never inline prose), the attention queue as a native list
-// whose rows open their contributing records in the dock, compact metric tiles
-// where every total opens its contributing records, and the macro map
-// first-class (graph cards render at default zoom; the list equivalent is
-// preserved by the embedded spike). Contributing-record ids are interactive:
-// an id that resolves to a route — a plan through the onNodeDrill route the
-// shell maps to its plan tab, or a criterion gate check in the map — opens it;
-// an id with no route in this bundle renders the honest unavailable action
-// with a note instead of dead text. Long explanations never render as walls
-// of text: they ride the T11 tooltip-note pattern (aria-describedby + title)
-// and the single polite announcer. No commands, no scheduling, no file
-// access — authority stays with the runtime and the shared command route.
-//
-// V2-T4 decomposition: the view composes from named components, each a pure
-// factory over fixture facts (no shared mutable state; handlers are passed
-// in): createStatusHero, createAttentionList, createPlanLifecycleStrip,
-// createCoverageTiles, createMacroMapSection and createFreshnessLine. The
-// visual treatment stays token-driven — micro-bars render only where the
-// projection carries a real ratio or comparison (no invented data), and every
-// count renders as a tabular numeral.
-import { announce, button, element, emptyState, statusChip } from './components.mjs';
+// Overview composes read-only project and runtime projections into plan routes,
+// attention items, and an expandable evidence trail.
+import { announce, button, element, statusChip } from './components.mjs';
 import { createOverviewRuntimeSummary } from './overview-runtime-summary.mjs';
 import { createRunMonitor } from './run-monitor.mjs';
 import { createProjectMapSpike } from './project-map-spike.mjs';
 import { overviewFixture } from './overview-fixture.mjs';
+import { displayProjectName } from './project-view-primitives.mjs';
+import { hasPlanWidgets, parsePlanWidgetBlocks } from './plan-widgets.mjs';
+import { createVisualization, VisualizationError } from './visualization-sdk.mjs';
 
 let noteSequence = 0;
+const telemetryRenderKey = telemetry => JSON.stringify(telemetry ? { ...telemetry, observed_at: undefined } : null);
 
-// T11 tooltip vocabulary: a clipped .native-note target wired through
-// aria-describedby plus a title. installTooltips skips nodes that already
-// carry a description, so the layer never double-notes these.
+// Hidden description targets remain available to aria-describedby without
+// exposing unrelated overview help when another workspace view is active.
 function explain(subject, text) {
   if (!subject || !text) return null;
   const host = subject.ownerDocument?.body ?? globalThis.document?.body ?? subject.parentNode;
   if (!host) return null;
   const note = element('span', 'native-note');
   note.id = `overview-note-${++noteSequence}`;
+  note.hidden = true;
   note.textContent = text;
   host.append(note);
   subject.setAttribute('aria-describedby', note.id);
@@ -59,7 +42,7 @@ export function microBar(parts) {
   for (const part of clean) {
     const segment = element('span', 'overview-microbar-segment');
     if (part.state) segment.dataset.state = part.state;
-    segment.setAttribute('style', `inline-size: ${Math.max((part.value / total) * 100, 2)}%;`);
+    if (segment.style) segment.style.flexGrow = String(part.value);
     bar.append(segment);
   }
   return bar;
@@ -109,41 +92,56 @@ function recordRoute(record, { nodes, drill, selectAndFocus, expandGroup }) {
 
 /* -- Named components (V2-T4 decomposition) --------------------------- */
 
-// Component 1 — status hero: project identity plus the traceable status
-// sentence as designed clause chips. The statement stays a tooltip; the
-// sentence owns the second look.
-export function createStatusHero({ fixture, ownNote, openClause }) {
-  const hero = element('article', 'lb-card overview-hero');
+// Project identity and shortcuts, followed by traceable project signals.
+export function createStatusHero({ fixture, ownNote, openClause, runId, onNavigate, attentionCount = 0, onShowAttention }) {
+  const hero = element('article', 'overview-hero');
   hero.dataset.testid = 'overview-hero';
-  const head = element('header', 'lb-card-head overview-hero-head');
-  const title = element('h2', 'lb-card-title overview-hero-title', fixture.title);
-  // The project statement is a summary, not a primary statement — the
-  // status sentence owns the second look, the statement rides its tooltip.
+  const head = element('header', 'overview-hero-head');
+  const titleText = displayProjectName(fixture.title, fixture.projection.project_id);
+  const title = element('h2', 'overview-hero-title', titleText);
   ownNote(title, [fixture.statement.text, fixture.statement.coverage].filter(Boolean).join(' '));
-  head.append(title);
+  const information = element('div', 'overview-hero-info');
+  information.append(title);
   const identity = element('p', 'meta cluster overview-hero-identity');
   identity.dataset.testid = 'overview-identity';
-  identity.append(statusChip({ state: 'neutral', label: fixture.projection.runtime }),
-    statusChip({ state: 'neutral', label: fixture.projection.repository_key }));
-  if (fixture.context?.branch) identity.append(statusChip({ state: 'neutral', label: `branch ${fixture.context.branch}` }));
-  else identity.append(statusChip({ state: 'unavailable', label: 'git observation not projected' }));
-  head.append(identity);
+  identity.append(element('span', '', fixture.projection.runtime), element('span', '', fixture.projection.repository_key));
+  if (fixture.context?.branch) identity.append(element('span', '', `branch ${fixture.context.branch}`));
+  if (runId) identity.append(element('span', '', `Run ${runId}`));
+  information.append(identity);
+  head.append(information);
+  if ((runId && onNavigate) || (attentionCount && onShowAttention)) {
+    const actions = element('div', 'overview-hero-actions');
+    if (attentionCount && onShowAttention) {
+      const label = attentionCount === 1 ? 'Review 1 item' : `Review ${attentionCount} items`;
+      const review = button(label, onShowAttention);
+      review.className = 'overview-review';
+      actions.append(review);
+    }
+    if (runId && onNavigate) actions.append(button('Open agents', () => onNavigate('execution')));
+    head.append(actions);
+  }
   hero.append(head);
 
-  const statusSection = element('section', 'overview-hero-status stack');
-  const statusHeading = element('h3', '', 'Status');
+  const statusSection = element('details', 'overview-hero-status');
+  const statusHeading = element('summary', '', 'Project signals');
   ownNote(statusHeading, 'Coverage and freshness qualify the summary; absence of a finding does not prove project health.');
+  statusSection.append(statusHeading, createProjectSignals({ fixture, ownNote, openClause }));
+  hero.append(statusSection);
+  return hero;
+}
+
+function createProjectSignals({ fixture, ownNote, openClause }) {
   const line = element('p', 'overview-sentence-line');
   line.dataset.testid = 'overview-status-sentence';
   line.setAttribute('aria-label', fixture.statusSentence.text);
-  if (!fixture.statusSentence.clauses.length) line.append(element('span', 'meta', 'No status clauses projected for this bundle.'));
+  if (!fixture.statusSentence.clauses.length) line.append(element('span', 'meta', 'No additional signals reported.'));
   for (const clause of fixture.statusSentence.clauses) {
     if (clause.unavailable) {
       const note = element('span', 'overview-clause-note');
       note.dataset.clauseId = clause.id;
       note.dataset.unavailable = 'true';
       note.append(statusChip({ state: 'unavailable', label: clause.text }));
-      ownNote(note, 'This input is not projected in the current bundle; the clause stays explicit rather than reading as a healthy zero.');
+      ownNote(note, 'This information is unavailable.');
       line.append(note);
       continue;
     }
@@ -156,9 +154,7 @@ export function createStatusHero({ fixture, ownNote, openClause }) {
     control.append(statusChip({ state: clause.state ?? 'neutral', label: clause.text }));
     line.append(control);
   }
-  statusSection.append(statusHeading, line);
-  hero.append(statusSection);
-  return hero;
+  return line;
 }
 
 // Component 2 — attention list: the native queue whose rows open their
@@ -166,14 +162,18 @@ export function createStatusHero({ fixture, ownNote, openClause }) {
 export function createAttentionList({ fixture, ownNote, openRecords, runtimeProblems = [], onNavigate }) {
   const queue = [...fixture.attentionQueue, ...runtimeProblems.map(problem => ({ id: `runtime:${problem.id}`, title: problem.title,
     detail: problem.detail, state: 'attention', chipLabel: 'Runtime', records: [problem.id], destination: problem.destination }))];
-  const attention = element('section', 'overview-attention stack');
+  const attention = element('section', 'overview-attention');
   attention.dataset.testid = 'overview-queue';
-  const heading = element('h2', '', 'Attention');
-  ownNote(heading, 'Pending proposals, open reconciliations, stale baseline references and blocked readiness gate execution; items resolve only through the shared authority, never in this view.');
-  attention.append(heading);
+  attention.dataset.pending = String(queue.length > 0);
+  const header = element('header', 'overview-panel-heading');
+  const heading = element('h2', 'overview-section-title', 'Needs attention');
+  heading.tabIndex = -1;
+  ownNote(heading, 'Review open proposals, conflicts, outdated references and blockers.');
+  header.append(heading);
+  if (queue.length) attention.append(header);
   if (!queue.length) {
-    attention.append(emptyState({ icon: 'inbox', title: 'Nothing needs attention',
-      detail: 'No pending proposals, open reconciliations, stale baseline references or blocked readiness in the projected records. New items arrive when baseline or readiness records change.' }));
+    const note = element('p', 'overview-clear-note meta', 'No open items');
+    attention.append(note);
     return attention;
   }
   const list = element('ul', 'overview-attention-list');
@@ -181,15 +181,17 @@ export function createAttentionList({ fixture, ownNote, openRecords, runtimeProb
   list.dataset.nativeList = 'true'; // j/k traversal through the T11 focus layer
   list.setAttribute('aria-label', 'Attention queue');
   const remaining = element('details', 'overview-attention-more');
-  const remainingCount = Math.max(0, queue.length - 3);
+  const remainingCount = queue.length - 1;
   remaining.append(element('summary', '', `Show ${remainingCount} more attention item${remainingCount === 1 ? '' : 's'}`));
   const moreList = element('ul', 'overview-attention-list');
+  moreList.dataset.nativeList = 'true';
   moreList.setAttribute('aria-label', 'More attention items');
   const readinessReasons = {
     NATIVE_RUN_NOT_LINKED: 'Link a native run to observe execution.',
     GATE_BLOCKED: 'A prerequisite verification gate has not passed.',
     CRITERIA_UNSATISFIED: 'Required verification criteria remain unsatisfied.',
   };
+  const planNames = new Map((fixture.nodes ?? []).filter(node => node.kind === 'plan').map(node => [node.id, node.title]));
   for (const [index, item] of queue.entries()) {
     const entry = element('li', 'overview-attention-row');
     entry.dataset.queueId = item.id;
@@ -199,34 +201,170 @@ export function createAttentionList({ fixture, ownNote, openRecords, runtimeProb
     control.dataset.queueId = item.id;
     control.dataset.records = item.records.join(',');
     control.dataset.state = item.state;
-    control.setAttribute('aria-label', item.destination ? `${item.title} — inspect in ${item.destination}` : `${item.title} — open contributing records`);
-    control.append(statusChip({ state: item.state, label: item.chipLabel ?? item.kind }),
-      element('span', 'overview-attention-title', item.title),
-      element('span', 'meta overview-attention-detail', String(item.detail ?? '').split(', ').map(reason => readinessReasons[reason] ?? reason).join(' ')));
+    const recordTitle = ['stale-baseline', 'blocked-readiness'].includes(item.kind) ? planNames.get(item.records[0]) : null;
+    const title = recordTitle ?? (item.kind === 'proposal' ? item.title.replace(/^Baseline decision pending — /, '') : item.title);
+    control.setAttribute('aria-label', item.destination ? `${title} — inspect in ${item.destination}`
+      : `${title} — ${item.chipLabel ?? item.kind} — open contributing records`);
+    const copy = element('span', 'overview-attention-copy');
+    const detail = String(item.detail ?? '').split(', ').map(reason => readinessReasons[reason] ?? reason).join(' ');
+    copy.append(element('span', 'overview-attention-title', title));
+    if (detail) copy.append(element('span', 'meta overview-attention-detail', detail));
+    const arrow = element('span', 'overview-row-arrow', index === 0 ? (item.destination ? 'Inspect →' : 'Review →') : '›');
+    arrow.setAttribute('aria-hidden', 'true');
+    control.append(statusChip({ state: item.state, label: item.chipLabel ?? item.kind }), copy, arrow);
     entry.append(control);
-    (index < 3 ? list : moreList).append(entry);
+    (index === 0 ? list : moreList).append(entry);
   }
   attention.append(list);
-  if (queue.length > 3) { remaining.append(moreList); attention.append(remaining); }
+  if (remainingCount > 0) { remaining.append(moreList); attention.append(remaining); }
   return attention;
 }
 
-// Component 3 — plan-lifecycle strip: the declared plan distribution across
-// the three display groups. Each cell is an interactive control opening that
-// group's real contributing records (exactly its plan ids); the fill width
-// is the group's share of declared plans — zero counts render an honest
-// empty track, never a borrowed share.
+function featuredCanvasSummary(blocks) {
+  let metrics, choice;
+  for (const block of blocks) {
+    if (block.kind !== 'code' || block.language !== 'plan-widget') continue;
+    let spec;
+    try { spec = JSON.parse(block.text); } catch { continue; }
+    if ((spec?.type !== 'metrics' || metrics) && (spec?.type !== 'decision' || choice)) continue;
+    try { spec = createVisualization(spec); }
+    catch (error) { if (error instanceof VisualizationError) continue; throw error; }
+    if (spec.type === 'metrics') metrics = spec.items.slice(0, 3);
+    else if (spec.type === 'decision' && Number.isInteger(spec.selected)) choice = spec.choices[spec.selected]?.label;
+    if (metrics && choice) break;
+  }
+  if (!metrics?.length && !choice) return null;
+  const summary = element('span', 'overview-canvas-summary');
+  // These are plan-authored snapshots; no model inference or native status.
+  if (metrics?.length) {
+    const group = element('span', 'overview-canvas-metrics');
+    group.setAttribute('aria-label', 'Plan metrics');
+    for (const item of metrics) {
+      const metric = element('span', 'overview-canvas-metric');
+      const value = element('strong', '', String(item.value));
+      if (item.unit) value.append(element('span', 'overview-canvas-unit', item.unit));
+      metric.append(element('span', 'meta', item.label), value);
+      group.append(metric);
+    }
+    summary.append(group);
+  }
+  if (choice) {
+    const decision = element('span', 'overview-canvas-decision');
+    decision.append(element('span', 'meta', 'Plan choice'), element('strong', '', choice));
+    summary.append(decision);
+  }
+  return summary;
+}
+
+function createPlanPreview({ fixture, plans, openPlan, openCanvas, onNavigate, openRecords }) {
+  const preview = element('section', 'overview-plan-preview');
+  const heading = element('h2', 'overview-section-title', 'Plans');
+  const planById = new Map(fixture.nodes.filter(node => node.kind === 'plan').map(node => [node.id, node]));
+  const sourceById = new Map((plans ?? []).map(plan => [plan.id, plan.text]));
+  const planIds = [...fixture.lifecycle.active.records, ...fixture.lifecycle.future.records, ...fixture.lifecycle.historical.records];
+  const header = element('header', 'overview-panel-heading');
+  header.append(heading);
+  if (onNavigate && planIds.length) {
+    const browse = button('All plans →', () => onNavigate('plans'));
+    browse.className = 'overview-browse';
+    header.append(browse);
+  }
+  preview.append(header);
+  if (!planIds.length) {
+    const empty = element('div', 'overview-plan-empty');
+    const copy = element('div', 'stack');
+    copy.append(element('h3', 'lb-empty-title', 'No plans yet'),
+      element('p', 'meta', 'Register a plan source in Project.'));
+    empty.append(copy);
+    if (onNavigate) empty.append(button('Open Project', () => onNavigate('project')));
+    preview.append(empty);
+    return preview;
+  }
+  const delivery = fixture.metrics.find(metric => metric.id === 'metric:active-progress');
+  if (delivery?.bar) {
+    const { satisfied, required } = delivery.bar;
+    const progress = button('', () => openRecords({
+      id: delivery.id, title: delivery.label, note: delivery.coverage, records: delivery.records,
+    }));
+    progress.className = 'overview-delivery';
+    progress.setAttribute('aria-label', `Active delivery: ${delivery.value} required tasks and criteria satisfied — open contributing records`);
+    const track = element('progress', 'overview-lifecycle-track');
+    track.setAttribute('aria-hidden', 'true');
+    track.setAttribute('value', String(satisfied));
+    track.setAttribute('max', String(required));
+    track.dataset.state = satisfied === required ? 'verified' : 'active';
+    progress.append(element('strong', '', delivery.label), element('span', '', delivery.chip.label), track);
+    preview.append(progress);
+  }
+  const list = element('ul', 'overview-plan-list');
+  list.setAttribute('aria-label', 'Plans');
+  list.dataset.nativeList = 'true';
+  let featured = false;
+  for (const id of planIds.slice(0, 5)) {
+    const node = planById.get(id);
+    if (!node) continue;
+    const row = element('li', '');
+    const visual = sourceById.get(id);
+    const blocks = openCanvas ? parsePlanWidgetBlocks(visual) : [];
+    const canvas = Boolean(openCanvas && (node.execution.state === 'active' || hasPlanWidgets(blocks)));
+    const control = button('', () => canvas ? openCanvas(id) : openPlan(id));
+    control.className = 'overview-plan-link';
+    const lifecycle = node.execution.label.replace(/^Lifecycle: /, '').replace(/ \(reason recorded\)$/, '');
+    const name = element('span', 'overview-plan-name', node.title);
+    const status = statusChip({ state: node.execution.state, label: lifecycle });
+    status.dataset.lifecycle = lifecycle;
+    status.classList.add('overview-plan-status');
+    const arrow = element('span', 'overview-row-arrow', canvas ? 'Open canvas →' : '›');
+    control.append(name, status, arrow);
+    if (canvas) {
+      control.classList.add('overview-canvas-link');
+      if (!featured) {
+        control.classList.add('overview-canvas-featured'); featured = true;
+        const summary = featuredCanvasSummary(blocks);
+        if (summary) control.append(summary);
+      }
+    } else arrow.setAttribute('aria-hidden', 'true');
+    row.append(control);
+    list.append(row);
+  }
+  preview.append(list);
+  return preview;
+}
+
+// The ring represents declared lifecycles, including paused and abandoned
+// plans. Each legend entry opens the exact records behind its segment.
 export function createPlanLifecycleStrip({ fixture, ownNote, openRecords }) {
-  const strip = element('section', 'overview-lifecycle stack');
+  const strip = element('section', 'overview-lifecycle');
   strip.dataset.testid = 'overview-lifecycle';
-  const heading = element('h2', '', 'Plan lifecycle');
-  ownNote(heading, 'Declared lifecycles grouped as the projection defines them — active/paused, draft/planned, and retained history. Counts never include inferred states.');
+  const heading = element('h2', 'overview-section-title', 'Plan lifecycle');
+  ownNote(heading, 'Plans grouped by their recorded status.');
   strip.append(heading);
-  const total = ['active', 'future', 'historical'].reduce((sum, group) => sum + fixture.lifecycle[group].count, 0);
+  const groups = { active: 'Current', future: 'Upcoming', historical: 'History' };
+  const total = Object.keys(groups).reduce((sum, group) => sum + fixture.lifecycle[group].count, 0);
+  strip.hidden = total === 0;
+  if (!total) return strip;
+  const figure = element('div', 'overview-lifecycle-figure');
+  figure.setAttribute('aria-hidden', 'true');
+  const ring = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  ring.setAttribute('viewBox', '0 0 100 100');
+  figure.append(ring, element('strong', '', total.toLocaleString()), element('span', 'meta', total === 1 ? 'plan' : 'plans'));
   const cells = element('div', 'overview-lifecycle-cells');
   cells.dataset.total = String(total);
-  for (const group of ['active', 'future', 'historical']) {
+  let offset = 0;
+  for (const [group, label] of Object.entries(groups)) {
     const entry = fixture.lifecycle[group];
+    if (entry.count) {
+      const segment = document.createElementNS(ring.namespaceURI, 'circle');
+      segment.dataset.group = group;
+      segment.setAttribute('cx', '50');
+      segment.setAttribute('cy', '50');
+      segment.setAttribute('r', '43');
+      segment.setAttribute('pathLength', String(total));
+      segment.setAttribute('stroke-dasharray', `${entry.count} ${total}`);
+      segment.setAttribute('transform', `rotate(${360 * offset / total} 50 50)`);
+      ring.append(segment);
+      offset += entry.count;
+    }
     const cell = button('', () => openRecords({
       id: `lifecycle:${group}`,
       title: `Plans — ${group}`,
@@ -236,21 +374,18 @@ export function createPlanLifecycleStrip({ fixture, ownNote, openRecords }) {
     cell.className = 'overview-lifecycle-cell';
     cell.dataset.group = group;
     cell.dataset.count = String(entry.count);
-    cell.setAttribute('aria-label', `${entry.count} ${group} plan${entry.count === 1 ? '' : 's'} — open contributing records`);
-    const figure = element('span', 'overview-lifecycle-count', String(entry.count));
-    figure.dataset.numeric = 'true';
-    cell.append(figure, element('span', 'overview-lifecycle-label', group));
-    const track = element('span', 'overview-lifecycle-track');
+    cell.setAttribute('aria-label', `${label} · ${entry.count} plan${entry.count === 1 ? '' : 's'} — open contributing records`);
+    const count = element('span', 'overview-lifecycle-count', String(entry.count));
+    count.dataset.numeric = 'true';
+    cell.append(count, element('span', 'overview-lifecycle-label', label));
+    const track = element('progress', 'overview-lifecycle-track');
     track.setAttribute('aria-hidden', 'true');
-    const fill = element('span', 'overview-lifecycle-fill');
-    fill.dataset.state = group === 'active' ? 'active' : group === 'future' ? 'neutral' : 'stale';
-    fill.setAttribute('style', `inline-size: ${total > 0 ? (entry.count / total) * 100 : 0}%;`);
-    track.append(fill);
+    track.setAttribute('value', String(entry.count));
+    track.setAttribute('max', String(total));
     cell.append(track);
     cells.append(cell);
   }
-  strip.append(cells);
-  if (!total) strip.append(element('p', 'meta', 'No plans are declared in this projection; the strip renders exact zeros, never borrowed counts.'));
+  strip.append(figure, cells);
   return strip;
 }
 
@@ -262,7 +397,7 @@ export function createCoverageTiles({ fixture, ownNote, openRecords }) {
   const metrics = element('section', 'overview-metrics stack');
   metrics.dataset.testid = 'overview-metrics';
   const heading = element('h2', '', 'Metrics');
-  ownNote(heading, 'Every total opens its contributing records in the dock; unprojected inputs read as unavailable, never as zero.');
+  ownNote(heading, 'Select a total to see its records. Missing figures appear as unavailable, never as zero.');
   metrics.append(heading);
   const row = element('div', 'overview-tiles');
   row.setAttribute('role', 'toolbar');
@@ -297,7 +432,7 @@ export function createCoverageTiles({ fixture, ownNote, openRecords }) {
     }
     tile.dataset.metricId = metric.id;
     tile.dataset.testid = 'overview-tile';
-    tile.append(element('span', 'lb-metric-label meta', metric.label));
+    tile.prepend(element('span', 'lb-metric-label meta', metric.label));
     if (metric.detail) tile.append(element('span', 'meta overview-tile-detail', metric.detail));
     row.append(tile);
   }
@@ -317,11 +452,22 @@ export function createCoverageTiles({ fixture, ownNote, openRecords }) {
 // Component 5 — the first-class macro map section (composition view at
 // default zoom; the list equivalent stays reachable through the spike).
 export function createMacroMapSection({ spike, ownNote }) {
-  const mapSection = element('section', 'overview-map stack');
+  const mapSection = element('details', 'overview-map overview-disclosure');
   mapSection.dataset.testid = 'overview-map';
-  const heading = element('h2', '', 'Macro map');
-  ownNote(heading, 'Durable feature areas, plans, inter-plan dependencies and attention. Graph cards render at their default zoom; the list equivalent carries the same content.');
-  mapSection.append(heading, spike.element);
+  const heading = element('h2', '', 'Project map');
+  ownNote(heading, 'Project areas, plans and dependencies. Switch to the list for a text view.');
+  const label = element('summary', '');
+  label.append(heading);
+  const toolbar = spike.element.querySelector('.spike-toolbar');
+  const layoutStatus = spike.element.querySelector('.spike-status');
+  const legend = spike.element.querySelector('.spike-legend');
+  if (toolbar && layoutStatus) toolbar.prepend(layoutStatus);
+  if (toolbar && legend) {
+    const legendDetails = element('details', 'spike-legend-details');
+    legendDetails.append(element('summary', '', 'Edge legend'), legend);
+    toolbar.append(legendDetails);
+  }
+  mapSection.append(label, spike.element);
   return mapSection;
 }
 
@@ -341,13 +487,15 @@ export function createFreshnessLine({ fixture, ownNote }) {
   parts.push(`${freshnessCounts.current} current · ${freshnessCounts.changed + freshnessCounts.missing} changed/missing plan sources`);
   parts.push(freshness.staleReferenceCount ? `${freshness.staleReferenceCount} stale baseline references` : 'no stale baseline references');
   line.append(document.createTextNode(parts.join(' · ')));
-  ownNote(line, 'Freshness facts name their source records; a not-projected input never reads as fresh.');
+  ownNote(line, 'Source records show when information was last updated.');
   return line;
 }
 
-export function createOverviewView({ bundle, callbacks = {} }) {
+export function createOverviewView({ bundle, callbacks = {}, showProjectIdentity = true }) {
   const monitorState = {};
   let fixture = overviewFixture(bundle);
+  let fixtureRenderKey = JSON.stringify(fixture);
+  let runtimeRenderKey = telemetryRenderKey(bundle.telemetry);
   const mapFixture = { ...fixture, statement: undefined, metrics: undefined, attentionQueue: undefined, statusSentence: undefined, context: undefined, projection: undefined, lifecycle: undefined, freshness: undefined };
   let mapFingerprint = JSON.stringify(mapFixture);
   const spike = createProjectMapSpike({ fixture: mapFixture, inspectorContent: node => {
@@ -376,7 +524,6 @@ export function createOverviewView({ bundle, callbacks = {} }) {
       detail.append(section);
     }
     if (plan) detail.append(button('Open plan', () => callbacks.onNodeDrill?.({ nodeId: plan.id })));
-    detail.append(element('p', 'meta', 'Selection does not run an agent or change verification. Open the plan to inspect its requirements and linked runs.'));
     return detail;
   }, callbacks: {
     onSelect: event => callbacks.onNodeSelect?.(event),
@@ -406,6 +553,7 @@ export function createOverviewView({ bundle, callbacks = {} }) {
 
   const spikeApi = {
     selectAndFocus(nodeId, { afterRender = false } = {}) {
+      macroSection.open = true;
       spike.select(nodeId);
       if (afterRender) {
         // The spike relayers expanded groups over two microtask ticks; the
@@ -480,27 +628,59 @@ export function createOverviewView({ bundle, callbacks = {} }) {
     callbacks.onClauseOpened?.(clause);
   }
 
-  // V2-T4 composition: named components in reading order — status hero,
-  // attention list, plan-lifecycle strip, coverage tiles, macro map, then
-  // the freshness line. The records panel rides last; the shell adopts it
-  // into the floating inspector dock.
   const macroSection = createMacroMapSection({ spike, ownNote });
-  const sectionBuilders = [
-    () => createStatusHero({ fixture, ownNote, openClause }),
-    () => createAttentionList({ fixture, ownNote, openRecords, runtimeProblems: bundle.telemetry?.problems ?? [], onNavigate: callbacks.onNavigateDestination }),
-    () => createRunMonitor({ telemetry: bundle.telemetry, onNavigate: callbacks.onNavigateDestination, state: monitorState }),
-    () => macroSection,
-    () => createOverviewRuntimeSummary({ telemetry: bundle.telemetry, onNavigate: callbacks.onNavigateDestination }),
-    () => createPlanLifecycleStrip({ fixture, ownNote, openRecords }),
-    () => createCoverageTiles({ fixture, ownNote, openRecords }),
-    () => createFreshnessLine({ fixture, ownNote }),
-  ];
+  const onNavigate = callbacks.onNavigateDestination;
+  const openPlan = nodeId => {
+    if (callbacks.onNodeDrill) callbacks.onNodeDrill({ nodeId });
+    else spikeApi.selectAndFocus(nodeId);
+  };
+  const createWorklist = () => {
+    const worklist = element('div', 'overview-worklist');
+    const attention = createAttentionList({ fixture, ownNote, openRecords, runtimeProblems: bundle.telemetry?.problems ?? [], onNavigate });
+    const plans = createPlanPreview({ fixture, plans: bundle.snapshot.plans, openPlan, openCanvas: callbacks.onOpenCanvas, onNavigate, openRecords });
+    const lifecycle = createPlanLifecycleStrip({ fixture, ownNote, openRecords });
+    const hasAttention = attention.dataset.pending === 'true';
+    worklist.dataset.priority = hasAttention ? 'attention' : 'plans';
+    if (hasAttention) worklist.append(attention);
+    worklist.append(plans);
+    if (!lifecycle.hidden) worklist.append(lifecycle);
+    if (!hasAttention && showProjectIdentity) worklist.append(attention);
+    return worklist;
+  };
+  const createRunSummary = () => {
+    const monitor = createRunMonitor({ telemetry: bundle.telemetry, onNavigate, state: monitorState });
+    monitor.hidden = monitor.classList.contains('run-monitor-empty');
+    return monitor;
+  };
+  const createEvidence = () => {
+    const details = element('details', 'overview-disclosure overview-evidence');
+    const label = element('summary', '');
+    label.append(element('h2', '', 'Project metrics'));
+    const content = element('div', 'overview-evidence-content');
+    if (!showProjectIdentity) {
+      const signals = element('section', 'overview-project-signals');
+      signals.append(element('h2', 'overview-section-title', 'Project signals'),
+        createProjectSignals({ fixture, ownNote, openClause }));
+      content.append(signals);
+    }
+    content.append(createCoverageTiles({ fixture, ownNote, openRecords }),
+      createOverviewRuntimeSummary({ telemetry: bundle.telemetry, onNavigate }),
+      createFreshnessLine({ fixture, ownNote }));
+    details.append(label, content);
+    return details;
+  };
+  const sectionBuilders = [createWorklist, createRunSummary, () => macroSection, createEvidence];
+  if (showProjectIdentity) sectionBuilders.unshift(() => createStatusHero({
+    fixture, ownNote, openClause, runId: bundle.telemetry?.run_id, onNavigate,
+    attentionCount: fixture.attentionQueue.length + (bundle.telemetry?.problems?.length ?? 0),
+    onShowAttention: () => root.querySelector('.overview-attention-control')?.focus(),
+  }));
   const sections = sectionBuilders.map(build => build());
   root.append(...sections);
 
   recordsPanel.append(element('h3', '', 'Contributing records'));
   const hint = element('p', 'meta overview-records-hint', 'Select a metric, clause or attention item to list the records behind it.');
-  ownNote(hint, 'Record ids that resolve to a plan or a gate check open it; ids without a route in this bundle list the honest unavailable action.');
+  ownNote(hint, 'Select a linked record to open its details.');
   recordsPanel.append(hint);
   root.append(recordsPanel);
 
@@ -514,7 +694,7 @@ export function createOverviewView({ bundle, callbacks = {} }) {
     element: root,
     select: (nodeId, options) => spike.select(nodeId, options),
     closeExpandedMap: () => spike.closeExpandedMap(),
-    focusNode: nodeId => spike.focusNode(nodeId),
+    focusNode: nodeId => { macroSection.open = true; return spike.focusNode(nodeId); },
     toggleGroup: nodeId => spike.toggleGroup(nodeId),
     setMode: mode => spike.setMode(mode),
     setViewport: (viewport, reason) => spike.setViewport(viewport, reason),
@@ -522,9 +702,14 @@ export function createOverviewView({ bundle, callbacks = {} }) {
     applyMapUpdate: nextMapFixture => spike.applyUpdate(nextMapFixture),
     applyBundleUpdate(nextBundle) {
       const nextFixture = overviewFixture(nextBundle);
-      const telemetryKey = value => JSON.stringify(value ? { ...value, observed_at: undefined } : null);
-      const sameTelemetry = telemetryKey(bundle.telemetry) === telemetryKey(nextBundle.telemetry);
-      bundle = nextBundle; fixture = nextFixture; root.dataset.docId = fixture.docId;
+      const nextFixtureKey = JSON.stringify(nextFixture);
+      const nextRuntimeKey = telemetryRenderKey(nextBundle.telemetry);
+      const sameTelemetry = runtimeRenderKey === nextRuntimeKey;
+      bundle = nextBundle; fixture = nextFixture;
+      if (fixtureRenderKey === nextFixtureKey && sameTelemetry) return;
+      fixtureRenderKey = nextFixtureKey;
+      runtimeRenderKey = nextRuntimeKey;
+      root.dataset.docId = fixture.docId;
       const nextMap = { ...fixture, statement: undefined, metrics: undefined, attentionQueue: undefined,
         statusSentence: undefined, context: undefined, projection: undefined, lifecycle: undefined, freshness: undefined };
       const nextFingerprint = JSON.stringify(nextMap);
@@ -534,6 +719,7 @@ export function createOverviewView({ bundle, callbacks = {} }) {
         if (sameTelemetry && (sections[index].classList.contains('run-monitor') || sections[index].classList.contains('overview-operations'))) continue;
         const previous = sections[index]; const next = build();
         const focused = previous.contains(document.activeElement) ? document.activeElement : null;
+        if (previous.tagName === 'DETAILS' && next.tagName === 'DETAILS') next.open = previous.open;
         const disclosures = [...previous.querySelectorAll('details')].map(entry => entry.open);
         [...next.querySelectorAll('details')].forEach((entry, position) => { if (disclosures[position] !== undefined) entry.open = disclosures[position]; });
         root.insertBefore(next, previous); previous.remove(); sections[index] = next;

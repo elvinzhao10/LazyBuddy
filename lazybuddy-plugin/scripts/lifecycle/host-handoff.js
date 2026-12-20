@@ -101,7 +101,7 @@ function renderHandoff(route, releaseRoot, projectRoot, marketplace = null) {
         version: marketplace.version,
       },
       degraded: { status: 'none' },
-      next_action: { kind: 'host-command', command: `codebuddy plugin marketplace add ${releaseRoot}` },
+      next_action: { kind: 'host-command', command: `codebuddy plugin marketplace add '${releaseRoot.replaceAll("'", `'"'"'`)}'` },
     };
   }
   if (route === 'workbuddy-full-plugin') {

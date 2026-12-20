@@ -39,6 +39,7 @@ from typing import Final, NamedTuple
 
 from lazybuddy_adaptive_policy import (
     current_action_text,
+    explicit_workflow,
     is_direct_workflow_mention,
 )
 
@@ -153,7 +154,8 @@ def classify_request_route(
     request = request or ""
     hook_status = "supported" if hook_supported else "pending"
 
-    explicit_start = _is_explicit_start(request)
+    collaboration = explicit_workflow(request) == ("lazy-collaborate", "orchestrated")
+    explicit_start = _is_explicit_start(request) or collaboration
     active_request = current_action_text(request)
     plan_only_request = _is_plan_only_request(active_request)
 
@@ -178,7 +180,7 @@ def classify_request_route(
             executes_code=True,
             mutates_product_files=True,
             hook_status=hook_status,
-            note="explicit /lazy-start-work execution entry",
+            note="explicit collaboration execution entry" if collaboration else "explicit /lazy-start-work execution entry",
         )
 
     if not _has_action_verb(active_request):

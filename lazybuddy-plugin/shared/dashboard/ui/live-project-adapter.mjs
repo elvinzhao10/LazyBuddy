@@ -4,6 +4,15 @@ export class LiveProjectError extends Error {
 
 const currentWorktree = project => project.worktrees?.entries?.find(entry => entry.current) ?? null;
 
+function workspaceLabel(project, worktree) {
+  const identity = project.project_id;
+  const opaque = typeof identity === 'string' && /^(?:project|trae|repo):(?:sha256:)?[0-9a-f]{32,}$/i.test(identity);
+  if (!opaque) return identity;
+  const location = typeof worktree?.root === 'string' ? worktree.root.split(/[\\/]+/).filter(Boolean).at(-1) : null;
+  return location || `Workspace · ${identity.slice(-6)}`;
+}
+
+
 export function overviewBundle(project, telemetry = null) {
   if (!project || typeof project !== 'object' || !Array.isArray(project.plans)) throw new LiveProjectError('INVALID_PROJECT');
   const worktree = currentWorktree(project);
@@ -11,7 +20,7 @@ export function overviewBundle(project, telemetry = null) {
     snapshot: project,
     telemetry,
     usage: telemetry?.usage ?? null,
-    project_name: project.project_id,
+    project_name: workspaceLabel(project, worktree),
     readiness: {},
     planEdges: [],
     external_prerequisites: [],
@@ -27,10 +36,16 @@ export function createLiveProjectAdapter({ connection }) {
   let telemetry = null;
   return {
     get current() { return project; },
-    async read() {
+    async read({ includeTelemetry = true } = {}) {
       try {
-        project = (await connection.project()).project;
-        telemetry = null;
+        const { project: next, telemetry: bundledTelemetry } = await connection.project({ includeTelemetry });
+        if (includeTelemetry || project?.project_id !== next.project_id || project?.revision !== next.revision) telemetry = null;
+        project = next;
+        if (!includeTelemetry) return project;
+        if (bundledTelemetry !== undefined) {
+          telemetry = bundledTelemetry;
+          return project;
+        }
         if (typeof connection.projectDetail === 'function') {
           try { telemetry = await connection.projectDetail('telemetry'); }
           catch (error) { telemetry = { unavailable: true, code: error.body?.code ?? 'TELEMETRY_READ_FAILED' }; }
@@ -42,7 +57,7 @@ export function createLiveProjectAdapter({ connection }) {
         return project;
       }
       catch (error) {
-        if (error?.body?.code === 'PROJECT_NOT_INITIALIZED') { project = null; return null; }
+        if (error?.body?.code === 'PROJECT_NOT_INITIALIZED') { project = null; telemetry = null; return null; }
         throw new LiveProjectError(error?.body?.code ?? error?.message ?? 'PROJECT_READ_FAILED', error?.status ?? 0);
       }
     },
@@ -56,7 +71,7 @@ export function createLiveProjectAdapter({ connection }) {
     assessTransition(_snapshot, planId, toLifecycle, payload = {}) {
       return connection.assessProjectTransition({ plan_id: planId, to_lifecycle: toLifecycle, payload });
     },
-    previewArtifact(artifactId) { return connection.projectEvidencePreview(artifactId); },
+    previewArtifact(artifactId, options) { return connection.projectEvidencePreview(artifactId, options); },
     bundle() { return project ? overviewBundle(project, telemetry) : null; },
   };
 }

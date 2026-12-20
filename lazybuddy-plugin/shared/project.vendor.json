@@ -2,9 +2,10 @@
   "schemaVersion": 1,
   "source": {
     "repository": "https://github.com/elvinzhao10/LazyBuddy",
-    "revision": "28f9976d2758f859a85089942f999e2e5db9506d",
+    "revision": "000599f347988a0f01d3ee355eeb106b893875d4",
     "path": "lazybuddy-plugin/shared/project",
-    "treeSha256": "6758816643e8809256a6a2b2c3fc3b1dba8c16320cc43a89ae10f550a2277b31"
+    "treeSha256": "63fe722d8666597200b1729ef26cc8f3df2fbac8984a677d17028d4c2d76c221",
+    "localOverlay": true
   },
   "boundary": {
     "hostAdapter": "not-included",
@@ -29,8 +30,8 @@
     },
     {
       "path": "artifacts/index.mjs",
-      "bytes": 19330,
-      "sha256": "b5616c669bdd05a262d245c00f242f5797cc428a54fe67fdd5d74eae987ba3fa"
+      "bytes": 19461,
+      "sha256": "39b39673e87881e0b8eaa85a3ed580c5528ea49aa13c12d67e13cd378e125800"
     },
     {
       "path": "artifacts/paths.mjs",
@@ -39,8 +40,8 @@
     },
     {
       "path": "artifacts/preview.mjs",
-      "bytes": 9088,
-      "sha256": "34dd40d4c9772e4c7beff65a1a78d02ec1fb008d1abd0cc694b5f37860ed984f"
+      "bytes": 9105,
+      "sha256": "5500e6c579d2280baa41e2ec1d02f33cf9b7abb7ef007ffa1abf5450905e65b3"
     },
     {
       "path": "artifacts/query.mjs",
@@ -49,13 +50,18 @@
     },
     {
       "path": "artifacts/README.md",
-      "bytes": 2813,
-      "sha256": "c7db1e980bf0dc68d2001993551867b3b005c01f3b9168c803dc1148830a3c9d"
+      "bytes": 2817,
+      "sha256": "658c5fdb917706da9261bc42ff168d8b8623f242334d6e9a6dcd1b73873789f2"
     },
     {
       "path": "artifacts/register.mjs",
-      "bytes": 2424,
-      "sha256": "22c481f60f0b58b2eadd5f2924eae84136b91439fb3808b01338b8e24303fdf8"
+      "bytes": 2460,
+      "sha256": "7ff48e351775acac232602d03c60e1e1d531588da90e26d8f0edf438d31ab6ad"
+    },
+    {
+      "path": "artifacts/registered-preview.mjs",
+      "bytes": 2016,
+      "sha256": "db3e6d1de470b3af73c4be8f9d4503c300dc5874725bbe2d3caa52d245c40749"
     },
     {
       "path": "artifacts/research.mjs",
@@ -69,13 +75,13 @@
     },
     {
       "path": "cli.mjs",
-      "bytes": 5917,
-      "sha256": "75cfbad684a6c68a662d456a263fbec299223946c3c039558b38a5ab5c10c0aa"
+      "bytes": 6103,
+      "sha256": "0f703090999d23fe49a7aafc4c801a77621ce7d0ab0d92a4d76e287e23086446"
     },
     {
       "path": "contract.mjs",
-      "bytes": 43613,
-      "sha256": "732deb977f144d1413b002a52598039ae2b33c79a6047e81a6e0c84936d6e95c"
+      "bytes": 51445,
+      "sha256": "b7de4a1ddd627031e8802c0d8a1666066f2ceddd3ab518d27ec45459551903c7"
     },
     {
       "path": "git-observation/command.mjs",
@@ -104,8 +110,8 @@
     },
     {
       "path": "model.mjs",
-      "bytes": 28105,
-      "sha256": "53a76772823afca6688dcd9cc7b3f208d217948a40be6190682d030df14f89b2"
+      "bytes": 28205,
+      "sha256": "f0c67cb373976e21ae99dfc3f5b21e1eae93575fad9ca154683ffaa520ea6b51"
     },
     {
       "path": "plans/dependencies.mjs",
@@ -129,8 +135,8 @@
     },
     {
       "path": "projection.mjs",
-      "bytes": 6541,
-      "sha256": "a273a97fb0bdf56883051e9905ca4dca5c1adabad98dc5c6ac76a1aaed8918a0"
+      "bytes": 13078,
+      "sha256": "5e25015913160d8166728f66498ebebb9bf2b4f3c9faec3563727c3e17f90620"
     },
     {
       "path": "qa/helpers.mjs",
@@ -169,13 +175,18 @@
     },
     {
       "path": "source-edit/editing.mjs",
-      "bytes": 17430,
-      "sha256": "a5001ecfab0cbaa29aef5f4946c7d108ccf226d6b8f194e8ff9684f6f86f3484"
+      "bytes": 21316,
+      "sha256": "25b1e88846baca57da4a5f5c5f2ce5203a0d0adf0fe5bd47f8d74f8faf779de6"
     },
     {
       "path": "source-edit/markdown.mjs",
       "bytes": 10294,
       "sha256": "9ac0e5c4edd573a427bca60af2aee0cb00c361a6d7cc737c35cc263bed2ed8bc"
+    },
+    {
+      "path": "source-edit/visualize.mjs",
+      "bytes": 3177,
+      "sha256": "831185483f80f4825eebbf4fe66b74238c2c904aa095cb1f4922f2af2f86e3e8"
     },
     {
       "path": "usage-accounting.mjs",

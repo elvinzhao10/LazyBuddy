@@ -1,5 +1,5 @@
 import { fail } from '../contract.mjs';
-import { sha256Text } from '../history.mjs';
+import { canonicalJSON, sha256Text } from '../history.mjs';
 import { buildPatch, extractSourceAnchor, headingFingerprint, normalizeHeadingTitle, parseDocument,
   renderDocument, repairLineEndings, sectionsOf, skeletonDigest } from './markdown.mjs';
 
@@ -80,6 +80,29 @@ function resolveAnchor(view, registry, anchorId, allowDocument) {
   return sections[view.headings.indexOf(matches[0])];
 }
 
+function isWidgetFence(view, fence, section) {
+  if (!fence || fence.from === fence.to || fence.from < section.startLine || fence.to >= section.endLine) return false;
+  const opening = view.lines[fence.from].text.match(/^ {0,3}(`{3,}|~{3,})[ \t]*plan-widget[ \t]*$/);
+  const closing = view.lines[fence.to].text.match(/^ {0,3}(`{3,}|~{3,})[ \t]*$/);
+  return Boolean(opening && closing && closing[1][0] === opening[1][0] && closing[1].length >= opening[1].length);
+}
+
+export function matchingWidgetFences(view, title, section = { startLine: 0, endLine: view.lines.length }) {
+  return view.fences.filter(fence => {
+    if (!isWidgetFence(view, fence, section)) return false;
+    const body = view.lines.slice(fence.from + 1, fence.to).map(line => line.text).join('\n');
+    try { return JSON.parse(body)?.title === title; }
+    catch { return false; }
+  });
+}
+
+function findWidgetFence(view, edit, section) {
+  if (edit.line !== undefined) return view.fences.find(fence => fence.from === edit.line);
+  const matches = matchingWidgetFences(view, edit.widget.title, section);
+  if (matches.length !== 1) fail('INVALID_WIDGET_TARGET', 'Expected exactly one closed plan-widget with this title inside the anchored section');
+  return matches[0];
+}
+
 // Applies the edit list to the captured content. Returns the patched content,
 // the per-line origin map for patch rendering, and heading renames.
 function applyEdits(content, edits, registry) {
@@ -88,7 +111,43 @@ function applyEdits(content, edits, registry) {
   const renames = [];
   for (const edit of edits) {
     const view = parseDocument(renderDocument(work));
-    if (edit.kind === 'set_task_state' || edit.kind === 'set_task_text') {
+    if (edit.kind === 'insert_plan_widget') {
+      const section = resolveAnchor(view, registry, edit.anchor_id ?? 'document', true);
+      const insertion = section.endLine;
+      const fence = view.fences.find(entry => entry.from < insertion && entry.to >= insertion - 1);
+      if (fence) {
+        const opening = view.lines[fence.from].text.match(/^ {0,3}(`{3,}|~{3,})/);
+        const closing = view.lines[fence.to].text.match(/^ {0,3}(`{3,}|~{3,})[ \t]*$/);
+        if (fence.from === fence.to || !closing || closing[1][0] !== opening[1][0] || closing[1].length < opening[1].length) {
+          fail('INVALID_WIDGET_TARGET', 'A widget cannot be inserted inside an unclosed fence');
+        }
+      }
+      const eol = view.dominantEol;
+      const atEnd = insertion === work.lines.length;
+      const trailingEol = !atEnd || content.endsWith('\n') ? eol : '';
+      const replacement = [];
+      if (insertion > 0 && work.lines[insertion - 1].text.trim()) replacement.push({ text: '', eol });
+      replacement.push({ text: '```plan-widget', eol },
+        ...parseDocument(edit.widget === undefined ? edit.text : canonicalJSON(edit.widget)).lines.map(line => ({ text: line.text, eol })),
+        { text: '```', eol: trailingEol });
+      if (!atEnd) replacement.push({ text: '', eol });
+      work.lines.splice(insertion, 0, ...replacement);
+      origin.splice(insertion, 0, ...replacement.map(() => null));
+    } else if (edit.kind === 'set_plan_widget') {
+      const section = resolveAnchor(view, registry, edit.anchor_id ?? 'document', true);
+      const fence = findWidgetFence(view, edit, section);
+      if (!isWidgetFence(view, fence, section)) {
+        fail('INVALID_WIDGET_TARGET', 'The target must be a closed plan-widget fence inside the anchored section');
+      }
+      const body = parseDocument(edit.widget === undefined ? edit.text : canonicalJSON(edit.widget)).lines;
+      const oldBody = work.lines.slice(fence.from + 1, fence.to);
+      const replacement = body.map((line, index) => ({ ...line,
+        eol: oldBody[index]?.eol || work.lines[fence.from].eol }));
+      if (replacement.map(line => line.text + line.eol).join('') !== oldBody.map(line => line.text + line.eol).join('')) {
+        work.lines.splice(fence.from + 1, oldBody.length, ...replacement);
+        origin.splice(fence.from + 1, oldBody.length, ...replacement.map(() => null));
+      }
+    } else if (edit.kind === 'set_task_state' || edit.kind === 'set_task_text') {
       const section = resolveAnchor(view, registry, edit.anchor_id, true);
       const items = view.tasks.filter(task => task.lineIndex >= section.startLine && task.lineIndex < section.endLine);
       const task = items[edit.item];
@@ -175,6 +234,9 @@ export function performSourceEdit(state, payload, context) {
     fail('SOURCE_REVISION_CONFLICT', 'The source moved past the requested semantic revision');
   }
   const capture = captureFor(state, payload.source_id, context, source.path);
+  if (payload.edits.some(edit => ['set_plan_widget', 'insert_plan_widget'].includes(edit.kind)) && capture.sha256 !== payload.expected_sha256) {
+    fail('SOURCE_CHANGED', 'A widget edit requires the exact live source digest');
+  }
   // The expected digest is a real CAS, not an advisory: it must name the live
   // bytes, or — the documented formatting-only tolerance — the accepted
   // revision's digest while the live file's skeleton still equals the accepted

@@ -81,3 +81,11 @@
 }
 
 @media (prefers-reduced-motion: reduce) { .document-view * { scroll-behavior: auto; transition: none; } }
+
+.markdown-document > .document-context-anchor {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}

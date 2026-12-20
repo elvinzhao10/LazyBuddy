@@ -8,7 +8,7 @@ import { classifyArtifact } from './index.mjs';
 // The command itself is only ever accepted through the model/CLI command route.
 
 export async function prepareArtifactRegistration(root, request) {
-  const { project_id, expected_revision, command_id, producer, path, id, type, expected_sha256 } = request ?? {};
+  const { project_id, expected_revision, command_id, producer, path, id, type, expected_sha256, plan_id } = request ?? {};
   if (typeof project_id !== 'string' || !project_id.length ||
       typeof command_id !== 'string' || !command_id.length ||
       typeof producer !== 'string' || !producer.length || producer.length > 8192 ||
@@ -34,13 +34,13 @@ export async function prepareArtifactRegistration(root, request) {
   if (!ARTIFACT_ID_PATTERN.test(artifactId)) {
     artifactFail('INVALID_ARTIFACT_ID', 'The artifact identity is not representable');
   }
+  const artifact = { id: artifactId, type: artifactType, producer, path, sha256 };
+  if (plan_id !== undefined) artifact.plan_id = plan_id;
   return {
     command: {
       schema_version: 1, command_id, project_id, expected_revision,
-      operation: 'artifact.register',
-      payload: { id: artifactId, type: artifactType, producer, path, sha256 },
+      operation: 'artifact.register', payload: artifact,
     },
-    artifact: { id: artifactId, type: artifactType, producer, path, sha256,
-      bytes: content.size, created_at: content.modified_at },
+    artifact: { ...artifact, bytes: content.size, created_at: content.modified_at },
   };
 }

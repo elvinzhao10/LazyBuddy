@@ -118,6 +118,11 @@ class MiniElement {
   }
   click() { this.dispatchEvent({ type: 'click' }); }
   focus() { activeDocument.activeElement = this; activeDocument._focusLog.push(this); }
+  setSelectionRange(start, end, direction) {
+    this.selectionStart = start;
+    this.selectionEnd = end;
+    this.selectionDirection = direction;
+  }
   blur() { if (activeDocument.activeElement === this) activeDocument.activeElement = activeDocument.body; }
   matches(selector) {
     for (const part of String(selector).split(',').map(item => item.trim()).filter(Boolean)) {

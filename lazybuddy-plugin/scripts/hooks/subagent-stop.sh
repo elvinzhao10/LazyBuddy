@@ -31,15 +31,24 @@ manage_attempts() {
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/bounded-input.bash"
 hook_read_input || exit 0
 MAX_ATTEMPTS=3
+observe_stop() {
+    python3 "$(dirname -- "${BASH_SOURCE[0]}")/../state/legacy_hook.py" subagent_stop buddy <"$HOOK_INPUT_FILE" || true
+}
 
 # --- Context pressure detection ---
 for marker in "context compacted" "context_length_exceeded" "skill descriptions were shortened" "context_too_large"; do
-    if grep -qi "$marker" "$HOOK_INPUT_FILE"; then exit 0; fi
+    if grep -qi "$marker" "$HOOK_INPUT_FILE"; then observe_stop; exit 0; fi
 done
 
 # --- Extract hook fields ---
 # WorkBuddy payload uses 'agent_type'; some builds may use 'agent_type_name'. Check both.
 AGENT_TYPE=$(cat "$HOOK_INPUT_FILE" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('agent_type','') or d.get('agent_type_name',''))" 2>/dev/null || echo "")
+if [ "$AGENT_TYPE" != "lazybuddy-implementer" ] && [ "$AGENT_TYPE" != "implementer" ]; then
+    observe_stop
+    exit 0
+fi
+
+# Only implementer stops require the remaining receipt fields.
 LAST_MSG=$(cat "$HOOK_INPUT_FILE" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('last_assistant_message',''))" 2>/dev/null || echo "")
 CWD=$(cat "$HOOK_INPUT_FILE" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('cwd',''))" 2>/dev/null || echo "")
 SESSION_ID=$(cat "$HOOK_INPUT_FILE" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('session_id',''))" 2>/dev/null || echo "unknown")
@@ -47,12 +56,7 @@ AGENT_ID=$(cat "$HOOK_INPUT_FILE" | python3 -c "import sys,json; d=json.load(sys
 
 if [ -z "$CWD" ]; then CWD="$PWD"; fi
 
-# --- Only verify implementer subagents ---
-if [ "$AGENT_TYPE" != "lazybuddy-implementer" ] && [ "$AGENT_TYPE" != "implementer" ]; then
-    exit 0
-fi
-
-if [ -z "$LAST_MSG" ]; then exit 0; fi
+if [ -z "$LAST_MSG" ]; then observe_stop; exit 0; fi
 
 # --- Extract EVIDENCE_RECORDED: <path> ---
 # Use python3 for reliable extraction (BSD sed doesn't handle \s)
@@ -68,6 +72,7 @@ block_with_retry() {
     local att=$(manage_attempts "$CWD" "$SESSION_ID" "$AGENT_ID" "increment")
     if [ "$att" -ge "$MAX_ATTEMPTS" ]; then
         manage_attempts "$CWD" "$SESSION_ID" "$AGENT_ID" "clear"
+        observe_stop
         exit 0
     fi
     # Correct WorkBuddy contract (per docs/cli/hooks): {"continue":false,"reason":"..."} + exit 0
@@ -118,4 +123,5 @@ fi
 
 # --- Evidence valid — clear attempts and allow ---
 manage_attempts "$CWD" "$SESSION_ID" "$AGENT_ID" "clear"
+observe_stop
 exit 0

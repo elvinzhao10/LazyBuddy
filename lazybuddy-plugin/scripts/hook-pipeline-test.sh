@@ -105,6 +105,11 @@ test_hook "pre-tool-use.sh" \
     '{"event":"pre_tool_use","cwd":"'"$CWD"'","session_id":"'"$SESSION_ID"'","tool_name":"Bash","tool_input":{"command":"ls -la"}}' \
     ""
 
+# CodeBuddy 5 reports PowerShell on Windows. Restricted roles cannot use it.
+test_hook "pre-tool-use.sh" \
+    '{"event":"pre_tool_use","cwd":"'"$CWD"'","tool_name":"PowerShell","agent_type":"lazybuddy-verifier","tool_input":{"command":"Get-Location"}}' \
+    "permissionDecision.*deny"
+
 # 6. PostToolUse — should pass through (no active run)
 test_hook "post-tool-use.sh" \
     '{"event":"post_tool_use","cwd":"'"$CWD"'","session_id":"'"$SESSION_ID"'","tool_name":"Read","tool_input":{"file_path":"README.md"}}' \

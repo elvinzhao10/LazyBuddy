@@ -1,42 +1,31 @@
-// T20a project shell — the static retractable sidebar + single content
-// surface mounted across the real pages (the standalone shell page and the
-// served dashboard). The frame renders ONLY after the service exposes an
-// initialized project record (IO-2: the not-initialized dashboard stays
-// byte-identical to its baseline).
-// The T12/T20a library carries the frame: sidebarNav (7 always-selectable
-// destinations grouped under Workspace/Observation headers — a destination
-// without data renders an explicit unavailable view, never a disabled
-// control — static, never an overlay, retractable to the 56px icon rail,
-// persisted, with a Cmd/Ctrl+B shortcut and identity footer) and
-// createDockPanel (the contextual inspector and the contributing-records
-// region migrate into the right dock; dock opens on selection, Escape
-// closes it and focus returns through the T11 overlay stack).
-// There is NO tab strip: selecting a destination replaces the content in
-// place; item navigation (plans, evidence artifacts) navigates in place
-// too, with a back affordance in the page header over a small capped
-// in-place history stack. Session persistence stores the navigation state
-// (destination + optional item) and restores it on reload. The frame is
-// built once per init transition; polling refreshes swap the overview view
-// in place, so the location, the back stack and the dock survive updates.
+// The destination registry also defines the stable Cmd/Ctrl+1…8 shortcuts.
+// Grouping changes the visual order only. Selection, deep links and history
+// all enter through the same guarded navigation path.
 import { button, element, statusChip, sidebarNav, createDockPanel, createThemeToggle, sidebarActionIcon } from './components.mjs';
 import { createOverviewView } from './overview.mjs';
+import { displayProjectName } from './project-view-primitives.mjs';
+import { decisionLinkUrl, readDecisionLink } from './decision-link.mjs';
 
 export const PROJECT_DESTINATIONS = Object.freeze([
   { id: 'overview', label: 'Overview', group: 'Workspace' },
   { id: 'project', label: 'Project', group: 'Workspace' },
   { id: 'plans', label: 'Plans', group: 'Workspace' },
-  { id: 'health', label: 'Health', group: 'Workspace' },
-  { id: 'execution', label: 'Execution', group: 'Observation' },
-  { id: 'git', label: 'Git', group: 'Observation' },
-  { id: 'evidence', label: 'Evidence', group: 'Observation' },
-  { id: 'research', label: 'Research', group: 'Observation' },
+  { id: 'health', label: 'Health', group: 'More' },
+  { id: 'execution', label: 'Agents', group: 'Workspace' },
+  { id: 'git', label: 'Git', group: 'More' },
+  { id: 'evidence', label: 'Evidence', group: 'More' },
+  { id: 'research', label: 'Research', group: 'More' },
 ]);
 
 // Item locations name their surface so the sidebar current state and
 // getStats().activeDestination stay truthful while an item is open.
 const ITEM_SURFACE = { plan: 'plans', evidence: 'evidence', research: 'research' };
 const NAV_STORAGE_KEY = 'lazybuddy-shell-nav';
+const BROWSER_NAV_KEY = 'lazyseries-shell-route';
+const EXECUTION_ROUTE = [['run', 'runId'], ['nativeProject', 'nativeProjectId'], ['task', 'taskId'],
+  ['attempt', 'attemptId'], ['fromPlan', 'planId']];
 const DOCK_STORAGE_KEY = 'lazybuddy-shell-dock-open'; // V2-T4: dock open state, persisted per session
+const FINDER_LIMIT = 12;
 const HISTORY_LIMIT = 24; // the in-place back stack is small by design — not tabs
 const DESTINATION_OF = id => (PROJECT_DESTINATIONS.some(destination => destination.id === id) ? id : ITEM_SURFACE[String(id).split(':')[0]]);
 const DESTINATION_LABEL = id => PROJECT_DESTINATIONS.find(destination => destination.id === id)?.label ?? id;
@@ -47,13 +36,9 @@ const DESTINATION_LABEL = id => PROJECT_DESTINATIONS.find(destination => destina
 // grid glyph for the pulse AFTER the rail mounts — the row keeps its label,
 // tooltip and hit area exactly as the library builds them.
 function pulseGlyph() {
-  const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  icon.setAttribute('viewBox', '0 0 24 24');
-  icon.setAttribute('aria-hidden', 'true');
-  const trace = document.createElementNS(icon.namespaceURI, 'path');
+  const trace = document.createElementNS('http://www.w3.org/2000/svg', 'path');
   trace.setAttribute('d', 'M22 12h-4l-3 9L9 3l-3 9H2');
-  icon.append(trace);
-  return icon;
+  return trace;
 }
 
 // V2-T4 dock content refinement: the adopted inspector sections (Summary /
@@ -103,7 +88,12 @@ function readStored(key) {
 }
 
 function writeStored(key, value) {
-  try { globalThis.sessionStorage?.setItem?.(key, JSON.stringify(value)); } catch { /* same degradation */ }
+  try {
+    const storage = globalThis.sessionStorage;
+    if (!storage) return false;
+    storage.setItem(key, JSON.stringify(value));
+    return true;
+  } catch { return false; }
 }
 
 export function createProjectShell({ projectionProvider, product = { name: 'LazySeries' }, callbacks = {}, views = {}, viewport = null, statusElement = null }) {
@@ -117,20 +107,25 @@ export function createProjectShell({ projectionProvider, product = { name: 'Lazy
   // OR of both, every state change re-syncs the top-bar control, and only
   // the user choice ever persists.
   const narrowQuery = viewport ?? (() => { try { return globalThis.matchMedia?.('(max-width: 48rem)') ?? null; } catch { return null; } })();
+  const menuQuery = globalThis.matchMedia?.('(max-width: 34rem)');
   const detailQuery = (() => { try { return globalThis.matchMedia?.('(max-width: 74.99rem)') ?? narrowQuery; } catch { return narrowQuery; } })();
   let userCollapsed = false;
   let narrowRetract = Boolean(narrowQuery?.matches);
   let narrowExpanded = false;
   const root = element('section', 'project-shell stack');
   root.dataset.testid = 'project-shell';
+  root.dataset.product = product.name;
   root.dataset.live = String(Object.keys(views).length > 0);
   let activeDestination = 'overview'; // remembered while no frame exists; the frame selects it on init
   let location = null; // { destination, item: { id, title, meta, content, enter } | null }
-  const history = []; // capped in-place back stack (previous locations, oldest first)
+  const history = []; // fallback for hosts without browser history
+  let browserIndex = 0;
+  let browserReady = false;
   let overview = null;
   let bundle = null;
   let frame = null;
   let sidebar = null;
+  let moreNavigation = null;
   let dock = null;
   let dockTrigger = null;
   let collapseControl = null; // the V2-T1 top-bar home of the rail collapse control
@@ -141,7 +136,9 @@ export function createProjectShell({ projectionProvider, product = { name: 'Lazy
   let detailContext = null;
   let restoringOverview = false;
   let topBar = null;
-  let barTitle = null;
+  let workspaceName = null;
+  let finder = null;
+  let finderTrigger = null;
   let pageHead = null;
   let contentRegion = null;
   let frameRestored = false;
@@ -155,59 +152,22 @@ export function createProjectShell({ projectionProvider, product = { name: 'Lazy
   // re-syncs the top-bar control, the row tooltips and the root density.
   function applyRailState() {
     if (!sidebar) return;
-    sidebar.setCollapsed(userCollapsed || (narrowRetract && !narrowExpanded), { notify: false });
+    const collapsed = narrowRetract ? !narrowExpanded : userCollapsed;
+    sidebar.setCollapsed(collapsed, { notify: false });
+    if (menuQuery?.matches) {
+      collapseControl.setAttribute('aria-label', collapsed ? 'Show all navigation' : 'Show compact navigation');
+      collapseControl.replaceChildren(sidebarActionIcon(collapsed ? 'menu' : 'close'));
+    } else {
+      collapseControl.replaceChildren(sidebarActionIcon('rail'));
+    }
+    collapseControl.title = collapseControl.getAttribute('aria-label');
   }
 
-  // Live-shell overview compaction (T20, rebuilt for the T14 structure): with
-  // destination views mounted, the overview's secondary context collapses into
-  // one disclosure so the status sentence, the attention queue, the leading
-  // metric tiles and the macro map lead the destination. Compaction only
-  // re-parents nodes — every clause, tile and record control keeps its route.
-  function compactLiveOverview(node) {
-    if (!node) return;
-    node.dataset.liveCompact = 'true';
-    const details = node.querySelector('.overview-context') ?? element('details', 'panel overview-context stack');
-    details.replaceChildren(element('summary', '', 'Project context, coverage and attention'));
-    // The hero identity chips duplicate the shell header's context line
-    // (project, repository, runtime, branch); they ride the disclosure.
-    node.querySelector('.overview-hero-identity')?.remove();
-    // The status sentence stays the primary visible read; its heading rides
-    // the disclosure and the section keeps its accessible name.
-    const statusSection = node.querySelector('.overview-hero-status');
-    const statusHeading = statusSection?.querySelector('h3');
-    if (statusHeading) {
-      statusSection.setAttribute('aria-label', statusHeading.textContent);
-      details.append(statusHeading);
-    }
-    // Beyond the first, unavailable clause chips ride the disclosure: the
-    // first stays visible so the honest unprojected signal never disappears.
-    const unavailableClauses = [...node.querySelectorAll('.overview-clause-note[data-unavailable="true"]')];
-    const hasMonitor = Boolean(node.querySelector('.monitor-progress'));
-    for (const clause of unavailableClauses.slice(hasMonitor ? 0 : 1)) details.append(clause);
-    const hero = node.querySelector('.overview-hero');
-    if (hero) hero.hidden = hasMonitor && !node.querySelector('.overview-sentence-line .overview-clause');
-    // Metric tiles beyond the first four ride the disclosure in a tile grid
-    // of their own; the buttons keep their contributing-records routes.
-    const tiles = [...node.querySelectorAll('.overview-tile')];
-    if (tiles.length > 4) {
-      const contextTiles = element('div', 'overview-tiles');
-      contextTiles.setAttribute('role', 'toolbar');
-      contextTiles.setAttribute('aria-label', 'Further metrics — every total opens its contributing records');
-      for (const tile of tiles.slice(4)) contextTiles.append(tile);
-      details.append(contextTiles);
-    }
-    // Spike chrome: the layout status joins the toolbar; the legend folds
-    // into its own disclosure inside the toolbar row.
-    const toolbar = node.querySelector('.spike-toolbar');
-    const layoutStatus = node.querySelector('.spike-status');
-    if (layoutStatus && toolbar) toolbar.prepend(layoutStatus);
-    const legend = node.querySelector('.spike-legend');
-    if (legend && toolbar && !legend.parentNode?.classList.contains('spike-legend-details')) {
-      const legendDetails = element('details', 'spike-legend-details');
-      legendDetails.append(element('summary', '', 'Edge legend'), legend);
-      toolbar.append(legendDetails);
-    }
-    node.append(details);
+  function closeNavigation() {
+    if (!menuQuery?.matches || !narrowExpanded) return;
+    narrowExpanded = false;
+    applyRailState();
+    collapseControl.focus();
   }
 
   function renderUninitialized() {
@@ -221,9 +181,8 @@ export function createProjectShell({ projectionProvider, product = { name: 'Lazy
     suppressThemeControl();
     const notice = element('div', 'panel notice stack');
     notice.dataset.testid = 'shell-uninitialized';
-    notice.append(statusChip({ state: 'unavailable', label: 'No initialized project record' }),
-      element('p', '', 'This service exposes no initialized project record, so the project destinations do not render. '
-        + 'Project initialization stays explicit opt-in (IO-2); nothing here creates or mutates a registry.'),
+    notice.append(statusChip({ state: 'unavailable', label: 'Project setup needed' }),
+      element('p', '', 'Initialize the project in your workspace. Plans and project activity will appear here when it is ready.'),
       );
     root.append(notice);
     callbacks.onStateChange?.({ initialized: false, destinations: [] });
@@ -233,31 +192,49 @@ export function createProjectShell({ projectionProvider, product = { name: 'Lazy
     const context = element('details', 'meta shell-context');
     context.dataset.testid = 'shell-context';
     const summary = element('summary', 'shell-context-summary');
-    const name = element('strong', '', bundle.project_name ?? bundle.snapshot.project_id);
-    name.dataset.testid = 'shell-title';
-    summary.append(element('span', '', `${bundle.project_name ?? bundle.snapshot.project_id} · ${fixture.context?.branch ?? 'branch unavailable'} · revision ${fixture.projection.revision}`));
-    context.append(summary);
-    context.append(name, document.createTextNode(` · ${fixture.projection.repository_key} · ${fixture.projection.runtime}`));
-    if (fixture.context) {
-      context.append(document.createTextNode(` · branch ${fixture.context.branch ?? 'unknown'} @ ${(fixture.context.head ?? '').slice(0, 12) || 'head not reported'}`));
-      if (fixture.context.observed_at) context.append(document.createTextNode(` · observed ${fixture.context.observed_at}`));
-    }
-    else context.append(document.createTextNode(' · git observation: not projected'));
-    context.append(document.createTextNode(` · projection revision ${fixture.projection.revision} · baseline revision ${fixture.projection.baseline_revision}`));
+    summary.textContent = 'Workspace info';
+    context.append(summary, element('dl', 'shell-context-body'));
+    updateContextLine(context, fixture);
     return context;
+  }
+
+  function updateContextLine(context, fixture) {
+    if (!context) return;
+    const name = bundle.project_name ?? bundle.snapshot.project_id;
+    const facts = [
+      ['Project', name],
+      ['Project ID', name === bundle.snapshot.project_id ? null : bundle.snapshot.project_id],
+      ['Repository', fixture.projection.repository_key],
+      ['Runtime', fixture.projection.runtime],
+      ['Branch', fixture.context?.branch],
+      ['Commit', fixture.context?.head?.slice(0, 12)],
+      ['Observed', fixture.context?.observed_at],
+      ['Projection revision', fixture.projection.revision],
+      ['Baseline revision', fixture.projection.baseline_revision],
+    ];
+    const contents = context.querySelector('.shell-context-body');
+    contents.replaceChildren();
+    for (const [label, value] of facts) {
+      if (value == null || value === '') continue;
+      const detail = element('dd', '', String(value));
+      if (label === 'Project') detail.dataset.testid = 'shell-title';
+      contents.append(element('dt', '', label), detail);
+    }
+    if (workspaceName) {
+      workspaceName.textContent = displayProjectName(name, bundle.snapshot.project_id);
+      workspaceName.title = bundle.snapshot.project_id;
+    }
   }
 
   function unavailablePanel(id) {
     const detail = Object.keys(views).length
-      ? `The ${DESTINATION_LABEL(id)} destination view is not mounted in this shell instance; no data is projected for it here.`
-      : `This shell is composed from a static projection bundle with no connected native project service, so the ${DESTINATION_LABEL(id)} destination has no live projection to render.`;
+      ? 'This view is unavailable in the current workspace.'
+      : 'This static projection bundle contains only the overview. Open the connected dashboard for this view.';
     const panel = element('section', 'panel notice stack');
     panel.dataset.testid = 'shell-destination-unavailable';
     panel.dataset.destination = id;
     panel.append(statusChip({ state: 'unavailable', label: `${DESTINATION_LABEL(id)} unavailable` }),
-      element('p', 'meta', detail),
-      element('p', 'meta', 'Nothing is inferred or fabricated in place of the missing projection (honesty rule).'),
-      );
+      element('p', 'meta', detail));
     return panel;
   }
 
@@ -271,23 +248,26 @@ export function createProjectShell({ projectionProvider, product = { name: 'Lazy
   function renderPageHead() {
     if (!pageHead) return;
     const label = DESTINATION_LABEL(location.destination);
-    const inItem = Boolean(location.item);
-    if (barTitle) barTitle.textContent = inItem ? location.item.title : label;
+    const inItem = Boolean(location.item) && !views[location.destination]?.ownsItemHeading;
+    pageHead.dataset.view = location.destination;
     pageHead.replaceChildren();
     const lead = element('div', 'cluster shell-page-lead');
-    if (history.length > 0) {
+    if (history.length > 0 || (browserReady && browserIndex > 0)) {
       const previous = history[history.length - 1];
-      const previousLabel = previous.item ? previous.item.title : DESTINATION_LABEL(previous.destination);
-      const back = button('Back', () => goBack());
+      const previousLabel = previous ? (previous.item ? previous.item.title : DESTINATION_LABEL(previous.destination)) : null;
+      const back = button('', () => goBack());
+      back.className = 'lb-topbar-icon shell-back';
+      back.append(sidebarActionIcon('collapse-left'));
       back.dataset.testid = 'shell-back';
-      back.setAttribute('aria-label', `Back to ${previousLabel}`);
-      back.title = `Back to ${previousLabel}`;
+      back.setAttribute('aria-label', previousLabel ? `Back to ${previousLabel}` : 'Back');
+      back.title = back.getAttribute('aria-label');
       lead.append(back);
     }
     const titles = element('div', 'stack shell-page-titles');
     if (inItem) titles.append(element('p', 'shell-page-kicker meta', label));
     const title = element('h1', 'shell-page-title', inItem ? location.item.title : label);
     title.dataset.testid = 'shell-page-title';
+    title.tabIndex = -1;
     titles.append(title);
     if (inItem && location.item.meta) {
       const meta = element('p', 'meta shell-page-meta', location.item.meta);
@@ -300,24 +280,132 @@ export function createProjectShell({ projectionProvider, product = { name: 'Lazy
     pageHead.append(bar, renderContextLine(overview.getFixture()));
   }
 
+  function browserEntry() {
+    const entry = globalThis.history?.state?.[BROWSER_NAV_KEY];
+    return entry?.project === bundle.snapshot.project_id && entry.repository === bundle.snapshot.repository_key
+      && Number.isSafeInteger(entry.index) && entry.index >= 0 ? entry : null;
+  }
+
+  function writeBrowserLocation(next, push = false) {
+    if (typeof globalThis.history?.pushState !== 'function') return;
+    try {
+      const url = new URL(globalThis.location.href);
+      url.searchParams.set('view', next.destination === 'plans' && next.item?.canvas ? 'canvas' : next.destination);
+      url.searchParams.delete('plan');
+      url.searchParams.delete('artifact');
+      if (next.destination === 'plans' && next.item?.id.startsWith('plan:')) {
+        url.searchParams.set('plan', next.item.id.slice('plan:'.length));
+      }
+      if (next.destination === 'evidence' && next.item?.artifactId) {
+        url.searchParams.set('artifact', next.item.artifactId);
+      }
+      for (const [parameter, key] of EXECUTION_ROUTE) {
+        const value = next.destination === 'execution' ? next.item?.executionLink?.[key] : null;
+        if (value) url.searchParams.set(parameter, value);
+        else url.searchParams.delete(parameter);
+      }
+      if (next.item?.decision) {
+        const link = decisionLinkUrl(url, bundle.snapshot, next.item.decision.planId, next.item.decision);
+        if (link) url.hash = new URL(link).hash;
+      } else if (url.hash.startsWith('#decision?')) url.hash = '';
+      const index = browserIndex + (push ? 1 : 0);
+      const state = { ...globalThis.history.state, [BROWSER_NAV_KEY]: {
+        project: bundle.snapshot.project_id, repository: bundle.snapshot.repository_key, index,
+      } };
+      globalThis.history[push ? 'pushState' : 'replaceState'](state, '', url.href);
+      browserIndex = index;
+      browserReady = true;
+    } catch { /* Hosts without URL history retain the in-place navigation stack. */ }
+  }
+
+  function linkedLocation() {
+    const decision = readDecisionLink(globalThis.location?.hash, bundle.snapshot);
+    if (decision && views.plans) return planLocation(decision.planId, decision);
+    try {
+      const url = new URL(globalThis.location.href);
+      const view = url.searchParams.get('view');
+      const destination = view === 'agents' ? 'execution' : view === 'canvas' ? 'plans' : view;
+      if (!PROJECT_DESTINATIONS.some(entry => entry.id === destination)) return null;
+      const planId = url.searchParams.get('plan');
+      if (destination === 'plans' && planId && views.plans
+        && (view !== 'canvas' || plansOfBundle().some(plan => plan.id === planId))) {
+        return planLocation(planId, null, view === 'canvas');
+      }
+      if (destination === 'evidence') {
+        const artifactId = url.searchParams.get('artifact');
+        if (artifactId) return evidenceLocation(artifactId) ?? { destination, item: null };
+      }
+      if (destination === 'execution' && (url.searchParams.has('run') || url.searchParams.has('task'))) {
+        const link = Object.fromEntries(EXECUTION_ROUTE.map(([parameter, key]) => [key, url.searchParams.get(parameter)]));
+        return executionLocation(link) ?? { destination, item: null };
+      }
+      return { destination, item: null };
+    } catch { return null; }
+  }
+
+  function onBrowserNavigation() {
+    if (!frame || !browserReady) return;
+    const next = linkedLocation() ?? { destination: 'overview', item: null };
+    const entry = browserEntry();
+    const targetIndex = entry?.index ?? browserIndex;
+    const restore = () => {
+      const current = browserEntry();
+      if (current && current.index !== browserIndex) globalThis.history.go(browserIndex - current.index);
+      else writeBrowserLocation(location);
+    };
+    if (pendingLeave) {
+      if (!sameLocation(pendingLeave, next)) restore();
+      return;
+    }
+    navigate(next, { push: false, browser: false, onCancel: restore, onPerform: () => {
+      const current = browserEntry();
+      browserIndex = targetIndex;
+      history.length = 0;
+      if (current && current.index !== targetIndex) globalThis.history.go(targetIndex - current.index);
+    } });
+  }
+
+  function clearDecisionLinkOutside(next) {
+    const address = globalThis.location;
+    const decision = readDecisionLink(address?.hash, bundle.snapshot);
+    const target = next.item?.decision;
+    if (decision && (next.destination !== 'plans' || next.item?.id !== `plan:${decision.planId}`
+      || target?.decisionId !== decision.decisionId || target?.revision !== decision.revision)) {
+      try {
+        const url = new URL(address.href);
+        url.hash = '';
+        const tab = globalThis.history;
+        tab?.replaceState(tab.state, '', url.href);
+      } catch { /* Embedded browsers can decline history updates. */ }
+    }
+  }
+
   function renderLocation(next) {
     dock?.close('navigation');
     detailContext = null;
     syncDetailContent();
     location = next;
+    clearDecisionLinkOutside(next);
     activeDestination = next.destination;
+    contentRegion.dataset.view = activeDestination;
     renderPageHead();
     contentRegion.replaceChildren(surfaceFor(next));
     const main = frame?.querySelector('.lb-shell-main');
     if (main) main.scrollTop = 0;
     sidebar?.navigate(next.destination);
+    syncLegacyNavigation();
+    if (moreNavigation?.querySelector('[aria-current="page"]')) moreNavigation.open = true;
+    closeNavigation();
     if (next.item) next.item.enter?.();
     else viewFor(next.destination)?.activate?.();
     callbacks.onDestinationChange?.({ destination: next.destination, item: next.item?.id ?? null });
   }
 
   function sameLocation(left, right) {
-    return left.destination === right.destination && (left.item?.id ?? null) === (right.item?.id ?? null);
+    return left.destination === right.destination && (left.item?.id ?? null) === (right.item?.id ?? null)
+      && Boolean(left.item?.canvas) === Boolean(right.item?.canvas)
+      && (left.item?.decision?.decisionId ?? null) === (right.item?.decision?.decisionId ?? null)
+      && (left.item?.decision?.revision ?? null) === (right.item?.decision?.revision ?? null);
   }
 
   // T20 navigation guard: a mounted surface that reports unsaved work (the
@@ -335,17 +423,28 @@ export function createProjectShell({ projectionProvider, product = { name: 'Lazy
     return null;
   }
 
-  function navigate(next, { push = true } = {}) {
+  function navigate(next, { push = true, browser = true, onCancel = null, onPerform = null } = {}) {
     if (!frame) { activeDestination = next.destination; return; } // remembered; the frame selects it when the record initializes
+    if (pendingLeave) {
+      sidebar?.navigate(location?.destination ?? activeDestination);
+      return;
+    }
     if (location && sameLocation(location, next)) {
+      onPerform?.();
+      location = next;
+      clearDecisionLinkOutside(next);
       next.item?.enter?.(); // re-entering the open location refreshes it without history noise
+      if (browser) writeBrowserLocation(next);
+      renderPageHead();
       return;
     }
     const perform = () => {
+      onPerform?.();
       if (push && location) {
         history.push(location);
         if (history.length > HISTORY_LIMIT) history.shift();
       }
+      if (browser) writeBrowserLocation(next, push && Boolean(location));
       renderLocation(next);
       persistNav();
     };
@@ -360,7 +459,11 @@ export function createProjectShell({ projectionProvider, product = { name: 'Lazy
         if (proceed && frame) perform();
         // The sidebar row already marked itself current on its own click; an
         // aborted navigation restores the still-displayed destination.
-        else if (frame) sidebar?.navigate(location?.destination ?? activeDestination);
+        else if (frame) {
+          if (!onCancel) clearDecisionLinkOutside(location);
+          sidebar?.navigate(location.destination);
+          onCancel?.();
+        }
       });
   }
 
@@ -371,30 +474,78 @@ export function createProjectShell({ projectionProvider, product = { name: 'Lazy
     return true;
   }
 
-  function openItem({ id, title, meta = '', destination = null, content = null, enter = null, push = true }) {
+  function openItem({ id, title, meta = '', destination = null, content = null, enter = null, push = true,
+    decision = null, artifactId = null, executionLink = null }) {
     if (!frame || id == null) return null;
     const surface = destination ?? DESTINATION_OF(String(id));
     if (!PROJECT_DESTINATIONS.some(entry => entry.id === surface)) return null;
-    navigate({ destination: surface, item: { id: String(id), title: String(title ?? id), meta: String(meta ?? ''), content, enter } }, { push });
+    navigate({ destination: surface, item: { id: String(id), title: String(title ?? id), meta: String(meta ?? ''),
+      content, enter, decision, artifactId, executionLink } }, { push });
     return String(id);
   }
 
-  function openPlan(planId, { push = true } = {}) {
+  function evidenceLocation(artifactId) {
+    if (!artifactId || artifactId.length > 256) return null;
+    const item = views.evidence?.locationForArtifact?.(artifactId);
+    return item ? { destination: 'evidence', item } : null;
+  }
+
+  function executionLocation(link) {
+    if (!link?.runId || !link.nativeProjectId || (link.attemptId && !link.taskId)
+      || EXECUTION_ROUTE.some(([, key]) => link[key] != null
+        && (typeof link[key] !== 'string' || link[key].length > 256))) return null;
+    const item = link.taskId ? views.execution?.locationForTask?.(link) : views.execution?.locationForRun?.(link);
+    return item ? { destination: 'execution', item } : null;
+  }
+
+  function planLocation(planId, decision = null, canvas = false) {
     const view = views.plans;
-    if (!view) return push ? selectDestination('plans') : null; // no live plans surface: explicit unavailable state
     const plan = plansOfBundle().find(entry => entry.id === planId);
-    openItem({
+    return { destination: 'plans', item: {
       id: `plan:${planId}`, title: `Plan · ${plan?.title ?? planId}`,
       meta: plan ? `${plan.declared_lifecycle} · source ${plan.source_freshness} · plan revision ${plan.revision}` : '',
-      destination: 'plans', content: view.element, enter: () => view.open(planId), push,
-    });
+      content: view.element, enter: () => view.open(planId, { decision, canvas }), decision, canvas,
+    } };
+  }
+
+  function openPlan(planId, { push = true, decision = null, canvas = false } = {}) {
+    if (!views.plans) return push ? selectDestination('plans') : null;
+    navigate(planLocation(planId, decision, canvas), { push });
     return `plan:${planId}`;
   }
 
+  function openLinkedDecision(push = false) {
+    if (!frame || !views.plans) return false;
+    const decision = readDecisionLink(globalThis.location?.hash, bundle.snapshot);
+    return Boolean(decision && openPlan(decision.planId, { push, decision }));
+  }
+
+  const onDecisionHashChange = () => {
+    if (browserReady) onBrowserNavigation();
+    else openLinkedDecision(true);
+  };
+
   function goBack() {
+    if (frame && browserReady && browserIndex > 0) {
+      if (!pendingLeave) globalThis.history.back();
+      return true;
+    }
     if (!frame || history.length === 0) return false;
+    if (pendingLeave) return true;
     const perform = () => {
       renderLocation(history.pop());
+      const decision = location.item?.decision;
+      if (decision) {
+        try {
+          const address = new URL(globalThis.location.href);
+          const url = decisionLinkUrl(address, bundle.snapshot, decision.planId, decision);
+          if (url) {
+            address.hash = new URL(url).hash;
+            const tab = globalThis.history;
+            tab?.replaceState(tab.state, '', address.href);
+          }
+        } catch { /* The decision remains open if the embedded browser denies history updates. */ }
+      }
       persistNav();
       // The affordance itself (or the destination row) keeps the focus after
       // the in-place swap; nothing else moves focus.
@@ -421,28 +572,62 @@ export function createProjectShell({ projectionProvider, product = { name: 'Lazy
     // explicit choice persists — the narrow auto-retract is a viewport fact,
     // never a stored preference (the restore/auto-retract desync).
     if (!frame || !frameRestored) return;
-    writeStored(NAV_STORAGE_KEY, { v: 1, collapsed: userCollapsed,
-      location: location ? { destination: location.destination, item: location.item
-        ? { id: location.item.id, title: location.item.title, meta: location.item.meta ?? '' }
-        : null } : null });
+    const item = location?.item ? { id: location.item.id, title: location.item.title, meta: location.item.meta ?? '',
+      executionLink: location.item.executionLink ?? undefined, ...(location.item.canvas ? { canvas: true } : {}) } : null;
+    const stored = writeStored(NAV_STORAGE_KEY, { v: 1, collapsed: userCollapsed,
+      location: location ? { destination: location.destination, item } : null });
+    if (!stored && root.dataset.live === 'true' && location) {
+      // Embedded browsers can deny storage but keep state on the current
+      // history entry. Record only navigation, scoped to the bound project.
+      const project = bundle.snapshot;
+      const routeItem = item && (location.destination === 'plans' || location.item.artifactId || item.executionLink)
+        ? { id: item.id, executionLink: item.executionLink, ...(item.canvas ? { canvas: true } : {}) } : null;
+      try {
+        const tab = globalThis.history;
+        tab?.replaceState({ ...tab.state, [NAV_STORAGE_KEY]: {
+          projectId: project.project_id, repository: project.repository_key,
+          collapsed: userCollapsed, location: { destination: location.destination, item: routeItem },
+        } }, '');
+      } catch { /* Some embedded browsers also deny history state. */ }
+    }
   }
 
   function restoreNav() {
-    const saved = readStored(NAV_STORAGE_KEY);
+    let saved = readStored(NAV_STORAGE_KEY);
+    if (!saved && root.dataset.live === 'true') {
+      try {
+        const previous = globalThis.history?.state?.[NAV_STORAGE_KEY];
+        const project = bundle.snapshot;
+        if (previous?.projectId === project.project_id && previous.repository === project.repository_key) saved = previous;
+      } catch { /* Restore the default destination if history is unavailable. */ }
+    }
     frameRestored = true;
+    if (typeof saved?.collapsed === 'boolean') userCollapsed = saved.collapsed;
+    applyRailState();
+    browserIndex = browserEntry()?.index ?? 0;
+    const linked = linkedLocation();
+    if (linked) { navigate(linked, { push: false }); return; }
+    if (openLinkedDecision()) return;
     let restored = false;
     if (saved) {
-      if (typeof saved.collapsed === 'boolean') userCollapsed = saved.collapsed;
-      applyRailState();
       const destination = saved.location?.destination;
       const item = saved.location?.item;
       if (PROJECT_DESTINATIONS.some(entry => entry.id === destination)) {
         if (item && typeof item.id === 'string') {
-          if (String(item.id).startsWith('plan:')) restored = openPlan(String(item.id).slice('plan:'.length), { push: false }) != null;
+          if (item.id.startsWith('plan:')) {
+            const planId = item.id.slice('plan:'.length);
+            if (destination === 'plans' && plansOfBundle().some(plan => plan.id === planId)) restored = openPlan(planId, { push: false, canvas: item.canvas === true }) != null;
+          }
+          else if (destination === 'evidence' && item.id.startsWith('evidence:')) {
+            const linkedEvidence = evidenceLocation(item.id.slice('evidence:'.length));
+            if (linkedEvidence) { navigate(linkedEvidence, { push: false }); restored = true; }
+          }
+          else if (destination === 'execution' && item.executionLink) {
+            const linkedTask = executionLocation(item.executionLink);
+            if (linkedTask) { navigate(linkedTask, { push: false }); restored = true; }
+          }
           else if (views[destination]) {
-            // A generic item restores its surface and re-activates it; the
-            // item's own focus (e.g. the exact artifact row) is not
-            // fabricated when it cannot be replayed honestly.
+            // Older item types can restore their surface without item focus.
             openItem({ id: item.id, title: String(item.title ?? item.id), meta: item.meta ?? '',
               destination, content: views[destination].element,
               enter: () => views[destination].activate?.(), push: false });
@@ -456,12 +641,22 @@ export function createProjectShell({ projectionProvider, product = { name: 'Lazy
     persistNav();
   }
 
-  // Cmd/Ctrl+1..7 selects the destination anywhere in the shell; Cmd/Ctrl+B
+  // Cmd/Ctrl+1..8 selects the destination anywhere in the shell; Cmd/Ctrl+B
   // retracts the sidebar to its icon rail (the T20a map extension). Both
   // defer to any handler that consumed the event first.
   function handleDestinationShortcut(event) {
     if (event.defaultPrevented || !frame || frame.isConnected === false || event.altKey) return;
+    if (event.key === 'Escape' && menuQuery?.matches && narrowExpanded && !dock?.isOpen?.() && !finder?.element.open) {
+      event.preventDefault();
+      closeNavigation();
+      return;
+    }
     if (!(event.metaKey || event.ctrlKey)) return;
+    if (event.code === 'KeyK' && !event.shiftKey) {
+      if (finder?.open(globalThis.document?.activeElement ?? finderTrigger)) event.preventDefault?.();
+      return;
+    }
+    if (finder?.element.open) return;
     if (event.code === 'KeyB') {
       if (event.target?.isContentEditable) return; // never hijack a text editor's shortcut space
       event.preventDefault?.();
@@ -475,7 +670,13 @@ export function createProjectShell({ projectionProvider, product = { name: 'Lazy
     event.preventDefault?.();
     selectDestination(destination.id);
     for (const control of sidebar.element.querySelectorAll('[data-destination]')) {
-      if (control.dataset.destination === destination.id) control.focus?.();
+      if (control.dataset.destination === destination.id) {
+        if (menuQuery?.matches && !narrowExpanded && moreNavigation.contains(control)) pageHead.querySelector('h1')?.focus();
+        else if (activeDestination === destination.id) {
+          if (moreNavigation.contains(control)) moreNavigation.open = true;
+          control.focus?.();
+        }
+      }
     }
   }
 
@@ -508,7 +709,7 @@ export function createProjectShell({ projectionProvider, product = { name: 'Lazy
     dockInspectorRegion.hidden = detailContext?.kind !== 'node';
     dockRecordsRegion.hidden = detailContext?.kind !== 'records';
     dockHelpRegion.hidden = Boolean(detailContext);
-    dock.setTitle(detailContext?.title ? `Details · ${detailContext.title}` : 'Details');
+    dock.setTitle(detailContext?.title ? `Inspector · ${detailContext.title}` : 'Inspector');
     if (agentContext) agentContext.value = detailContext
       ? `Project: ${bundle.snapshot.project_id}\nRuntime: ${bundle.snapshot.runtime}\nProject revision: ${bundle.snapshot.revision}\nSelected: ${detailContext.id}\nTitle: ${detailContext.title}\nPlease inspect this item, its blockers and applicable evidence before proposing a change.` : '';
     const contextSection = agentContext?.parentNode?.parentNode;
@@ -529,12 +730,19 @@ export function createProjectShell({ projectionProvider, product = { name: 'Lazy
   // T20-RF sidebar count badges: the projection feeds the attention queue
   // length onto Overview and the declared plan count onto Plans. Missing or
   // zero counts render NO badge (setCount removes it) — never fabricated.
+  function syncLegacyNavigation() {
+    const researchRow = sidebar?.element.querySelector('[data-destination="research"]')?.parentNode;
+    const findings = bundle?.snapshot?.research;
+    if (researchRow) researchRow.hidden = Array.isArray(findings) && !findings.length && activeDestination !== 'research';
+  }
+
   function syncSidebarCounts() {
     if (!sidebar) return;
-    const attention = overview?.getFixture?.()?.attentionQueue;
-    sidebar.setCount?.('overview', Array.isArray(attention) ? attention.length : 0);
+    const attention = overview.getFixture().attentionQueue.length + (bundle.telemetry?.problems?.length ?? 0);
+    sidebar.setCount('overview', attention);
     const plans = Number(bundle?.snapshot?.summary?.plan_count);
     sidebar.setCount?.('plans', Number.isFinite(plans) ? plans : 0);
+    syncLegacyNavigation();
   }
 
   // V2-T1: while the frame exists, the top-bar theme icon-toggle is the one
@@ -558,37 +766,122 @@ export function createProjectShell({ projectionProvider, product = { name: 'Lazy
     suppressedThemeControl = null;
   }
 
-  // The V2-T1 compact icon top bar (<= 48px): product badge + the current
-  // destination/item title on one truncating line; theme icon-toggle, dock
-  // trigger and the rail collapse control on the right. The chrome-less
-  // pre-init variant keeps badge/title/theme only — no rail, no dock.
+  function createFinder() {
+    const dialog = element('dialog', 'shell-finder');
+    dialog.setAttribute('aria-labelledby', 'shell-finder-title');
+    const title = element('h2', '', 'Search workspace');
+    title.id = 'shell-finder-title';
+    const header = element('header', 'cluster spread');
+    const close = button('Close', () => dialog.close());
+    header.append(title, close);
+    const search = element('input', 'shell-finder-input');
+    search.type = 'search';
+    search.placeholder = 'Find a view or plan';
+    search.setAttribute('aria-label', 'Find a view or plan');
+    const results = element('ul', 'shell-finder-results');
+    const status = element('p', 'meta shell-finder-status');
+    status.setAttribute('role', 'status');
+    dialog.append(header, search, results, status);
+    let returnFocus = null;
+
+    function render() {
+      const query = search.value.trim().toLocaleLowerCase();
+      const matches = value => value.toLocaleLowerCase().includes(query);
+      const destinations = PROJECT_DESTINATIONS.filter(entry => matches(`${entry.label} ${entry.id}`))
+        .map(entry => ({ label: entry.label, detail: entry.group, open: () => selectDestination(entry.id) }));
+      const plans = query && views.plans ? plansOfBundle()
+        .filter(plan => matches(`${plan.title ?? ''} ${plan.id}`))
+        .slice(0, FINDER_LIMIT)
+        .map(plan => ({ label: plan.title ?? plan.id, detail: 'Plan', open: () => openPlan(plan.id) })) : [];
+      const visible = [...destinations, ...plans].slice(0, FINDER_LIMIT);
+      results.replaceChildren(...visible.map(entry => {
+        const item = element('li', '');
+        const action = button(entry.label, () => {
+          dialog.close();
+          entry.open();
+        });
+        action.append(element('span', 'meta', entry.detail));
+        item.append(action);
+        return item;
+      }));
+      status.textContent = visible.length ? '' : 'No matching views or plans.';
+      status.hidden = visible.length > 0;
+    }
+    search.addEventListener('input', render);
+    dialog.addEventListener('keydown', event => {
+      const options = [...results.querySelectorAll('button')];
+      if (event.target === search && event.key === 'Enter' && !event.isComposing) {
+        event.preventDefault();
+        options[0]?.click();
+      }
+      if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+      const current = options.indexOf(event.target);
+      if (event.target !== search && current < 0) return;
+      if (!options.length) return;
+      event.preventDefault();
+      const next = current + (event.key === 'ArrowDown' ? 1 : -1);
+      (options[next] ?? search).focus();
+    });
+    dialog.addEventListener('close', () => {
+      if (returnFocus?.isConnected) returnFocus.focus();
+      else finderTrigger?.focus();
+    });
+    return { element: dialog, open(invoker) {
+      if (typeof dialog.showModal !== 'function') return false;
+      if (!dialog.open) {
+        returnFocus = invoker;
+        search.value = '';
+        render();
+        dialog.showModal();
+      }
+      search.focus();
+      return true;
+    } };
+  }
+
   function buildTopBar(withChrome) {
     const bar = element('header', 'lb-topbar');
     bar.dataset.testid = 'shell-topbar';
     const lead = element('div', 'cluster lb-topbar-lead');
     const badge = element('span', 'lb-topbar-badge', product.family ?? 'LazySeries');
-    badge.dataset.product = product.name; // the per-product accent wash
-    barTitle = element('span', 'lb-topbar-title');
-    barTitle.dataset.testid = 'shell-bar-title';
-    barTitle.textContent = withChrome ? DESTINATION_LABEL(activeDestination) : 'No initialized project';
-    lead.append(badge, barTitle);
-    if (statusElement) { statusElement.classList.add('shell-connection-status'); lead.append(statusElement); }
+    const identity = element('div', 'shell-workspace-identity');
+    if (withChrome) {
+      workspaceName = element('span', 'lb-topbar-title');
+      badge.textContent = product.name;
+      identity.append(workspaceName, badge);
+    } else {
+      identity.append(badge, element('span', 'lb-topbar-title', 'No initialized project'));
+    }
+    lead.append(identity);
+    if (statusElement) {
+      statusElement.classList.add('shell-connection-status');
+      lead.append(statusElement);
+    }
     const actions = element('div', 'cluster lb-topbar-actions');
     actions.append(createThemeToggle().element);
     if (withChrome) {
-      dockTrigger = button('Details', () => { syncDetailContent(); dock.toggle(dockTrigger); });
+      finderTrigger = button('', () => finder.open(finderTrigger));
+      finderTrigger.append(sidebarActionIcon('search'), element('span', 'shell-finder-label', 'Search'));
+      finderTrigger.className = 'shell-finder-trigger';
+      finderTrigger.setAttribute('aria-label', 'Search workspace');
+      finderTrigger.setAttribute('aria-keyshortcuts', 'Control+K Meta+K');
+      finderTrigger.append(element('kbd', 'shell-finder-key', /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? '') ? '⌘ K' : 'Ctrl K'));
+      actions.prepend(finderTrigger);
+      dockTrigger = button('', () => { syncDetailContent(); dock.toggle(dockTrigger); });
       dockTrigger.className = 'lb-topbar-details';
       dockTrigger.dataset.testid = 'shell-dock-trigger';
       dockTrigger.setAttribute('aria-pressed', String(dock?.isOpen?.() ?? false));
-      dockTrigger.setAttribute('aria-label', 'Details');
+      dockTrigger.setAttribute('aria-label', 'Inspector');
       dockTrigger.title = 'Show or hide details for the selected item';
-      dockTrigger.prepend(sidebarActionIcon('dock'));
+      dockTrigger.append(sidebarActionIcon('dock'), element('span', 'shell-dock-label', 'Inspector'));
       collapseControl = button('', null); // sidebarNav wires the click to its toggle
       collapseControl.className = 'lb-topbar-icon lb-topbar-collapse';
       collapseControl.dataset.testid = 'shell-collapse';
       collapseControl.setAttribute('aria-label', 'Collapse sidebar');
       collapseControl.setAttribute('aria-expanded', 'true');
-      collapseControl.append(sidebarActionIcon('collapse-left'));
+      collapseControl.setAttribute('aria-controls', 'workspace-navigation');
+      collapseControl.append(sidebarActionIcon('rail'));
+      lead.prepend(collapseControl);
       actions.append(dockTrigger);
     }
     bar.append(lead, actions);
@@ -597,7 +890,8 @@ export function createProjectShell({ projectionProvider, product = { name: 'Lazy
   }
 
   function createOverview(next) {
-    const nextOverview = createOverviewView({ bundle: next, callbacks: {
+    const nextOverview = createOverviewView({ bundle: next, showProjectIdentity: root.dataset.live !== 'true', callbacks: {
+      onOpenCanvas: views.plans ? planId => openPlan(planId, { canvas: true }) : null,
       onNavigateDestination: destination => {
         selectDestination(destination);
         if (activeDestination === 'project') views.project?.openEditor?.();
@@ -609,14 +903,16 @@ export function createProjectShell({ projectionProvider, product = { name: 'Lazy
         const node = fixture.nodes.flatMap(node => [node, ...(node.children ?? [])]).find(node => node.id === event.nodeId);
         showDetails({ kind: 'node', id: event.nodeId, title: node?.title ?? event.nodeId });
       },
-      onNodeDrill: event => callbacks.onPlanDrill?.(event),
+      onNodeDrill: event => {
+        if (callbacks.onPlanDrill) callbacks.onPlanDrill(event);
+        else if (plansOfBundle().some(plan => plan.id === event.nodeId)) openPlan(event.nodeId);
+      },
       onMapViewportChange: event => callbacks.onMapViewportChange?.(event),
       onRecordsOpened: event => {
         callbacks.onRecordsOpened?.(event);
         showDetails({ kind: 'records', id: event.id, title: event.title ?? event.id });
       },
     } });
-    compactLiveOverview(nextOverview.element);
     return nextOverview;
   }
 
@@ -645,7 +941,7 @@ export function createProjectShell({ projectionProvider, product = { name: 'Lazy
     });
     contextSection.append(label, copy, copyStatus);
     dockBody.append(dockHelpRegion, dockInspectorRegion, dockRecordsRegion, contextSection);
-    dock = createDockPanel({ title: 'Details', content: dockBody, closeLabel: 'Close details', trapFocus: false,
+    dock = createDockPanel({ title: 'Inspector', content: dockBody, closeLabel: 'Close inspector', trapFocus: false,
       fallbackFocus: () => dockTrigger,
       description: 'Details for the selected item. Escape closes the panel and returns focus to its opener.',
       footer: element('p', 'meta', 'Select another item to compare. Esc closes details.'),
@@ -664,18 +960,34 @@ export function createProjectShell({ projectionProvider, product = { name: 'Lazy
       groups, identityPosition: 'footer',
       current: activeDestination,
       collapseControl,
-      onNavigate: id => selectDestination(id),
+      onNavigate: id => {
+        if (location?.destination === id && !location.item) closeNavigation();
+        selectDestination(id);
+      },
       // A notify is a user-driven toggle (control click or Cmd/Ctrl+B): it
       // records the explicit choice and persists it; restore and auto-retract
       // go through applyRailState (notify: false) and persist nothing extra.
-      onCollapse: value => { userCollapsed = value; narrowExpanded = narrowRetract && !value; applyRailState(); persistNav(); } });
+      onCollapse: value => {
+        if (narrowRetract) narrowExpanded = !value;
+        else userCollapsed = value;
+        applyRailState();
+        persistNav();
+      } });
     // V2-T4: the health row carries the pulse glyph (the library's fallback
     // icon vocabulary is out of scope for this task; the swap is presentational).
-    sidebar.element.querySelector('.lb-sidebar-destination[data-destination="health"] svg')?.replaceChildren(pulseGlyph());
+    const healthGlyph = sidebar.element.querySelector('.lb-sidebar-destination[data-destination="health"] svg');
+    healthGlyph?.replaceChildren(pulseGlyph());
+    const secondary = sidebar.element.querySelector('.lb-sidebar-group-items[aria-label="More"]');
+    const group = secondary.parentElement;
+    moreNavigation = element('details', 'shell-more');
+    const summary = element('summary', 'shell-more-trigger');
+    summary.title = 'More destinations';
+    summary.setAttribute('aria-label', 'More destinations');
+    summary.append(group.querySelector('.lb-sidebar-group-label'), sidebarActionIcon('collapse-right'));
+    moreNavigation.append(summary, secondary);
+    group.append(moreNavigation);
+    sidebar.element.id = 'workspace-navigation';
     sidebar.element.querySelector('.lb-sidebar-footer')?.remove();
-    const sidebarHead = element('header', 'cluster spread shell-sidebar-head');
-    sidebarHead.append(element('span', 'meta shell-sidebar-label', 'Navigation'), collapseControl);
-    sidebar.element.prepend(sidebarHead);
 
     pageHead = element('header', 'shell-page-head stack');
     pageHead.dataset.testid = 'shell-page-head';
@@ -686,7 +998,8 @@ export function createProjectShell({ projectionProvider, product = { name: 'Lazy
     frame = element('div', 'lb-shell');
     frame.dataset.testid = 'shell-frame';
     frame.append(sidebar.element, main, dock.element);
-    root.replaceChildren(bar, frame);
+    finder = createFinder();
+    root.replaceChildren(bar, frame, finder.element);
     root.dataset.initialized = 'true';
     dock.close();
     syncDetailContent();
@@ -696,19 +1009,25 @@ export function createProjectShell({ projectionProvider, product = { name: 'Lazy
     syncSidebarCounts();
     applyRailState(); // the narrow fact applies even before any saved state exists
     restoreNav();
+    globalThis.addEventListener?.('hashchange', onDecisionHashChange);
+    globalThis.addEventListener?.('popstate', onBrowserNavigation);
     globalThis.document?.addEventListener?.('keydown', handleDestinationShortcut);
     callbacks.onStateChange?.({ initialized: true, destinations: PROJECT_DESTINATIONS.map(destination => destination.id) });
   }
 
   function teardownFrame() {
+    moreNavigation = null;
     dock?.close('teardown');
     detailContext = null;
     globalThis.document?.removeEventListener?.('keydown', handleDestinationShortcut);
+    globalThis.removeEventListener?.('hashchange', onDecisionHashChange);
+    globalThis.removeEventListener?.('popstate', onBrowserNavigation);
     releaseThemeControl();
     frame = null; sidebar = null; dock = null; dockTrigger = null; collapseControl = null;
-    topBar = null; barTitle = null;
+    if (finder?.element.open) finder.element.close();
+    topBar = null; workspaceName = null; finder = null; finderTrigger = null;
     pageHead = null; contentRegion = null; frameRestored = false;
-    location = null; history.length = 0; pendingLeave = null;
+    location = null; history.length = 0; pendingLeave = null; browserReady = false; browserIndex = 0;
   }
 
   function refreshOverview() {
@@ -718,9 +1037,8 @@ export function createProjectShell({ projectionProvider, product = { name: 'Lazy
     const previous = overview?.getStats() ?? null;
     const previousRecords = overview?.getOpenRecords?.();
     overview.applyBundleUpdate(bundle);
-    compactLiveOverview(overview.element);
     overview.pruneNotes();
-    renderPageHead(); // the context line carries the fresh projection identity
+    updateContextLine(pageHead?.querySelector('.shell-context'), overview.getFixture());
     syncSidebarCounts(); // count badges follow the fresh projection, never stale
     restoringOverview = true;
     try {
@@ -739,6 +1057,7 @@ export function createProjectShell({ projectionProvider, product = { name: 'Lazy
   function update() {
     const next = projectionProvider();
     if (next == null) {
+      if (root.dataset.initialized === 'false') return;
       bundle = null;
       overview?.dispose?.(); // T22: the dropped overview retires its clipped notes
       overview = null;
@@ -772,10 +1091,18 @@ export function createProjectShell({ projectionProvider, product = { name: 'Lazy
     if (event.target !== root || !dock?.isOpen?.() || !detailQuery?.matches) return;
     dock.close('scrim');
   });
+  menuQuery?.addEventListener?.('change', applyRailState);
   detailQuery?.addEventListener?.('change', syncDockChrome);
   return {
     element: root,
     update,
+    setViews(nextViews, nextProduct) {
+      views = nextViews;
+      product = nextProduct;
+      root.dataset.product = product.name;
+      root.dataset.live = String(Object.keys(views).length > 0);
+      update();
+    },
     selectDestination,
     openItem,
     openPlan,
@@ -787,7 +1114,7 @@ export function createProjectShell({ projectionProvider, product = { name: 'Lazy
         destinations: [...root.querySelectorAll('[data-destination]')].map(control => control.dataset.destination),
         activeDestination: initialized ? location?.destination ?? activeDestination : null,
         location: initialized && location ? { destination: location.destination, item: location.item?.id ?? null } : null,
-        historyDepth: initialized ? history.length : 0,
+        historyDepth: initialized ? (browserReady ? browserIndex : history.length) : 0,
         // Legacy tab-shaped fields kept for the frozen T14 proof
         // (test/overview.test.mjs reads them): the single surface reports
         // its location as the one-entry set.

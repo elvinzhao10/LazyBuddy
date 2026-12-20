@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>LazyBuddy dashboard</title>
+  <style>
+    /* Self-contained equivalents of the shared LazySeries dashboard tokens. */
+    :root {
+      color-scheme: light dark;
+      --surface: light-dark(#ffffff, #171b22);
+      --inset: light-dark(#eceff5, #12151c);
+      --text: light-dark(#1e2430, #f2f4f9);
+      --subtle: light-dark(#59637a, #a7b0bf);
+      --hairline: light-dark(#e1e5ee, #363e4c);
+      --accent: light-dark(#2b54d9, #8ea8ff);
+      --accent-soft: light-dark(#e8edfc, #252d4d);
+      --accent-contrast: light-dark(#ffffff, #0d1220);
+      --focus: light-dark(#225bb5, #8ea8ff);
+      --s1: .25rem;
+      --s2: .5rem;
+      --s4: 1rem;
+      --s5: 1.5rem;
+      --radius-control: 6px;
+      --radius-card: 10px;
+      --caption: .8125rem;
+      --body: .9375rem;
+      --title: 1.25rem;
+      --target: 2.75rem;
+    }
+
+    :root[data-theme="light"] { color-scheme: light; }
+    :root[data-theme="dark"] { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      color: var(--text);
+      font: var(--body)/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    [hidden] { display: none !important; }
+
+    main {
+      display: grid;
+      gap: var(--s4);
+      max-inline-size: 36rem;
+      padding: clamp(var(--s4), 5vw, var(--s5));
+      border: 1px solid var(--hairline);
+      border-radius: var(--radius-card);
+      background: var(--surface);
+    }
+
+    header, .entry {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: var(--s2) var(--s4);
+    }
+
+    .mark {
+      display: grid;
+      flex: none;
+      place-items: center;
+      inline-size: 2.5rem;
+      block-size: 2.5rem;
+      border-radius: var(--radius-control);
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-size: var(--title);
+    }
+
+    h1, p { margin: 0; }
+    h1 { font-size: var(--title); font-weight: 600; line-height: 1.25; }
+    p { color: var(--subtle); font-size: var(--caption); }
+    .entry { justify-content: space-between; }
+
+    #address {
+      flex: 1 1 11rem;
+      min-inline-size: 0;
+      min-block-size: var(--target);
+      border: 1px solid var(--hairline);
+      padding: var(--s2);
+      border-radius: var(--radius-control);
+      background: var(--inset);
+      color: var(--text);
+      font: var(--caption)/1.5 ui-monospace, monospace;
+    }
+
+    button {
+      min-block-size: var(--target);
+      padding-inline: var(--s4);
+      border: 1px solid transparent;
+      border-radius: var(--radius-control);
+      background: var(--accent);
+      color: var(--accent-contrast);
+      font: inherit;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    button:hover:not(:disabled) { box-shadow: inset 0 0 0 1px currentColor; }
+    :is(button, #address):focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+    button:disabled { opacity: .75; cursor: wait; }
+    #status:empty { display: none; }
+    #credential-file { display: block; overflow-wrap: anywhere; font-family: ui-monospace, monospace; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <span class="mark" aria-hidden="true">◇</span>
+      <div>
+        <h1>LazyBuddy dashboard</h1>
+        <p id="scope">Local workspace</p>
+      </div>
+    </header>
+    <div id="entry" class="entry" hidden>
+      <input id="address" aria-label="Dashboard address" type="text" readonly spellcheck="false">
+      <button id="open" type="button" hidden>Open dashboard <span aria-hidden="true">↗</span></button>
+    </div>
+    <p id="credential" hidden>Protected access-key file in the opened workspace:
+      <code id="credential-file"></code>
+      Read it locally and paste the key into the dashboard’s Connect form. Keep the key out of chat.
+    </p>
+    <p id="status" role="status">Waiting for the dashboard address…</p>
+  </main>
+  <script>
+    (() => {
+      'use strict';
+
+      const version = '2026-01-26';
+      const host = window.parent;
+      const card = document.querySelector('main');
+      const entry = document.getElementById('entry');
+      const address = document.getElementById('address');
+      const scope = document.getElementById('scope');
+      const status = document.getElementById('status');
+      const open = document.getElementById('open');
+      const credential = document.getElementById('credential');
+      const credentialFile = document.getElementById('credential-file');
+      const fallback = 'You can paste this address into a browser on the dashboard machine.';
+      let hostOrigin;
+      let canOpen = false;
+      let closed = false;
+      let url;
+      let nextId = 2;
+      let pending;
+      let openTimer;
+      let resize;
+
+      function send(message) {
+        host.postMessage({ jsonrpc: '2.0', ...message }, hostOrigin && hostOrigin !== 'null' ? hostOrigin : '*');
+      }
+
+      function setTheme(theme) {
+        if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
+      }
+
+      function showAddress(result) {
+        resetOpenRequest();
+        const data = result?.structuredContent;
+        const match = typeof data?.url === 'string' && /^http:\/\/127\.0\.0\.1:([1-9][0-9]{0,4})\/?$/.exec(data.url);
+        const validScope = data?.scope === 'project' || data?.scope === 'run';
+        const validLocator = typeof data?.credential_file === 'string'
+          && /^\.lazybuddy\/dashboard\/[a-f0-9]{64}\/credential$/.test(data.credential_file)
+          && !data.credential_file.endsWith('\n');
+        const legacy = data && !Object.hasOwn(data, 'credential_file');
+        if (result?.isError || !match || match[0] !== data.url || Number(match[1]) > 65535 || !validScope || (!legacy && !validLocator)) {
+          url = undefined;
+          address.value = '';
+          entry.hidden = true;
+          credential.hidden = true;
+          credentialFile.textContent = '';
+          status.textContent = 'No dashboard address was returned. Check the tool response in chat.';
+          return;
+        }
+        url = data.url;
+        address.value = url;
+        scope.textContent = data.scope === 'project' ? 'Project overview' : 'Run dashboard';
+        entry.hidden = false;
+        credentialFile.textContent = validLocator ? data.credential_file : '';
+        credential.hidden = !validLocator;
+        open.hidden = !canOpen;
+        status.textContent = legacy ? 'Run Open dashboard again to find its key file. ' + fallback : canOpen ? '' : fallback;
+      }
+
+      function resetOpenRequest() {
+        clearTimeout(openTimer);
+        pending = undefined;
+        open.disabled = false;
+      }
+
+      function finishOpen(message) {
+        resetOpenRequest();
+        status.textContent = message;
+      }
+
+      if (host === window) {
+        status.textContent = 'Open the dashboard from its tool response in chat.';
+        return;
+      }
+
+      const readyTimer = setTimeout(() => {
+        status.textContent = 'No dashboard address was received. Check the tool response in chat.';
+      }, 15000);
+
+      window.addEventListener('message', event => {
+        const message = event.data;
+        if (closed || event.source !== host || message?.jsonrpc !== '2.0') return;
+        if (hostOrigin === undefined) {
+          if (message.id !== 1 || message.method || message.result?.protocolVersion !== version) return;
+          hostOrigin = event.origin;
+          canOpen = Object.hasOwn(message.result.hostCapabilities ?? {}, 'openLinks');
+          setTheme(message.result.hostContext?.theme);
+          send({ method: 'ui/notifications/initialized' });
+          resize = new ResizeObserver(() => {
+            send({ method: 'ui/notifications/size-changed', params: {
+              width: Math.ceil(card.offsetWidth), height: Math.ceil(card.offsetHeight)
+            } });
+          });
+          resize.observe(card);
+          return;
+        }
+        if (event.origin !== hostOrigin) return;
+        if (pending !== undefined && message.id === pending && !message.method) {
+          finishOpen(message.error || message.result?.isError || !Object.hasOwn(message, 'result') ? fallback : 'The host accepted the link. ' + fallback);
+        } else if (message.method === 'ui/notifications/tool-result') {
+          clearTimeout(readyTimer);
+          showAddress(message.params);
+        } else if (message.method === 'ui/notifications/tool-cancelled') {
+          clearTimeout(readyTimer);
+          showAddress(null);
+        } else if (message.method === 'ui/notifications/host-context-changed') {
+          setTheme(message.params?.theme);
+        } else if (message.method === 'ui/resource-teardown' && Object.hasOwn(message, 'id')) {
+          closed = true;
+          clearTimeout(readyTimer);
+          resetOpenRequest();
+          resize.disconnect();
+          url = undefined;
+          open.disabled = true;
+          send({ id: message.id, result: {} });
+        }
+      });
+
+      open.addEventListener('click', event => {
+        if (!event.isTrusted || !canOpen || !url || pending !== undefined) return;
+        pending = nextId++;
+        open.disabled = true;
+        status.textContent = 'Opening dashboard…';
+        openTimer = setTimeout(() => finishOpen(fallback), 5000);
+        send({ id: pending, method: 'ui/open-link', params: { url } });
+      });
+
+      send({ id: 1, method: 'ui/initialize', params: {
+        appInfo: { name: 'LazyBuddy dashboard', version: '2.0.0' },
+        appCapabilities: {},
+        protocolVersion: version
+      } });
+    })();
+  </script>
+</body>
+</html>

@@ -112,13 +112,13 @@ ARGV_LOG="$TMP/argv.json" python3 "$RUNNER" \
   --json-schema-file "$TMP/schema.json" --max-turns 3 --timeout 3 \
   --mcp-config "$TMP/mcp config.json" --permission-mode default \
   --subagent-permission-mode plan --permission-prompt-tool 'mcp__approval__ask exact' \
-  --worktree 'feature exact' --result-file "$TMP/result.json" \
+  --context-window 128k --worktree 'feature exact' --result-file "$TMP/result.json" \
   --stdout-file "$TMP/stdout.json" --stderr-file "$TMP/stderr.txt"
 python3 - "$TMP/argv.json" "$TMP/prompt.txt" "$TMP/result.json" <<'PY'
 import json, pathlib, sys
 argv=json.loads(pathlib.Path(sys.argv[1]).read_text())
 prompt=pathlib.Path(sys.argv[2]).read_text()
-expected=['-p','--input-format','text','--output-format','json','--max-turns','3','--permission-mode','default','--subagent-permission-mode','plan','--mcp-config',str(pathlib.Path(sys.argv[1]).parent/'mcp config.json'),'--strict-mcp-config','--json-schema','{"properties":{"answer":{"type":"string"}},"required":["answer"],"type":"object"}','--permission-prompt-tool','mcp__approval__ask exact','--worktree','feature exact',prompt]
+expected=['-p','--input-format','text','--output-format','json','--max-turns','3','--permission-mode','default','--subagent-permission-mode','plan','--mcp-config',str(pathlib.Path(sys.argv[1]).parent/'mcp config.json'),'--strict-mcp-config','--context-window=128k','--json-schema','{"properties":{"answer":{"type":"string"}},"required":["answer"],"type":"object"}','--permission-prompt-tool','mcp__approval__ask exact','--worktree','feature exact',prompt]
 assert argv == expected, (argv, expected)
 result=json.loads(pathlib.Path(sys.argv[3]).read_text())
 assert result['status']=='pass' and result['session_id']=='session-exact-13'

@@ -8,6 +8,11 @@ export class GraphLayoutError extends Error {
 
 const defaults = Object.freeze({ nodeWidth: 224, nodeHeight: 232, columnGap: 104, rowGap: 32, padding: 32 });
 
+export function hasFinishedPrerequisites(task, byId) {
+  return task.execution === 'not_started' && !task.blocker &&
+    (task.depends_on ?? []).every(id => byId.get(id)?.execution === 'finished');
+}
+
 function finitePosition(value) {
   return value && Number.isFinite(value.x) && Number.isFinite(value.y);
 }

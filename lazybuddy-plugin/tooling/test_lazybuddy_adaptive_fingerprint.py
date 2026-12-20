@@ -216,7 +216,31 @@ def test_untracked_material_deadline_exhaustion_fails_closed(
     # When
     raised = pytest.raises(fingerprint.RevisionFingerprintError)
     with raised as error:
-        fingerprint._untracked_material(repository, 1.0)
+        next(fingerprint._untracked_material(repository, 1.0))
 
     # Then
     assert error.value.reason == "untracked-deadline-exceeded"
+
+
+
+def test_untracked_file_growth_invalidates_incomplete_read(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repository = _repository(tmp_path)
+    artifact = repository / "measurements.csv"
+    artifact.write_bytes(b"42\n")
+    original_open = Path.open
+
+    def open_after_growth(path: Path, *args, **kwargs):
+        if path == artifact:
+            with original_open(artifact, "wb") as handle:
+                handle.write(b"42\n19\n")
+        return original_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", open_after_growth)
+
+    assert fingerprint.revision_fingerprint(repository) == fingerprint.RevisionFingerprint(
+        digest=None,
+        status="unavailable",
+    )

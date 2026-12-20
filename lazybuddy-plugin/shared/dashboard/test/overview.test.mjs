@@ -26,6 +26,7 @@ const { normalizeUsage, accountTime } = await import('../../project/usage-accoun
 const { overviewFixture, OverviewProjectionError } = await import('../ui/overview-fixture.mjs');
 const { createOverviewView, createStatusHero, createAttentionList, createPlanLifecycleStrip, createCoverageTiles,
   createMacroMapSection, createFreshnessLine, microBar } = await import('../ui/overview.mjs');
+const { createPlansView } = await import('../ui/plans-destination.mjs');
 const { createProjectShell, PROJECT_DESTINATIONS } = await import('../ui/project-shell.mjs');
 const { installFocusSystem, STATUS_STATES } = await import('../ui/components.mjs');
 
@@ -49,9 +50,9 @@ test('attention disclosure retains every record route while limiting initial cho
     detail: index === 4 ? 'NEW_REASON_CODE' : 'GATE_BLOCKED, CRITERIA_UNSATISFIED', records: [`plan:${index}`],
   })) };
   const attention = createAttentionList({ fixture, ownNote() {}, openRecords: record => opened.push(record) });
-  assert.equal(attention.querySelector('[data-testid="overview-attention-list"]').querySelectorAll('button').length, 3);
-  assert.equal(attention.querySelector('summary').textContent, 'Show 2 more attention items');
-  assert.equal(attention.querySelector('details').querySelectorAll('button').length, 2);
+  assert.equal(attention.querySelector('[data-testid="overview-attention-list"]').querySelectorAll('button').length, 1);
+  assert.equal(attention.querySelector('summary').textContent, 'Show 4 more attention items');
+  assert.equal(attention.querySelector('details').querySelectorAll('button').length, 4);
   for (const control of attention.querySelectorAll('button')) control.click();
   assert.deepEqual(opened.map(record => record.records[0]), fixture.attentionQueue.map(item => item.records[0]));
   assert.match(attention.textContent, /A prerequisite verification gate has not passed/);
@@ -205,11 +206,18 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 const bundle = buildRealProjectionBundle();
 
 test('unchanged telemetry retains controls and changed resource counts retain disclosure focus and open state', () => {
-  const telemetry = { observed_at: '2026-10-27T12:00:00Z', monitor: { available: false, trace: [], trace_total: 0 } };
+  const telemetry = { observed_at: '2026-10-27T12:00:00Z', run_id: 'run:overview', monitor: { available: false, trace: [], trace_total: 0 } };
   const view = createOverviewView({ bundle: { ...bundle, telemetry } }); document.body.append(view.element);
+  const worklist = view.element.querySelector('.overview-worklist');
+  const evidence = view.element.querySelector('.overview-evidence');
+  const hero = view.element.querySelector('.overview-hero');
   const original = view.element.querySelector('.monitor-trace'); original.open = true; original.querySelector('summary').focus();
-  view.applyBundleUpdate({ ...bundle, telemetry: { ...telemetry, observed_at: '2026-10-27T12:00:05Z' } });
+  view.applyBundleUpdate({ ...structuredClone(bundle), telemetry: { ...telemetry, observed_at: '2026-10-27T12:00:05Z' } });
   assert.equal(view.element.querySelector('.monitor-trace'), original);
+  assert.equal(view.element.querySelector('.overview-worklist'), worklist);
+  assert.equal(view.element.querySelector('.overview-evidence'), evidence);
+  assert.equal(view.element.querySelector('.overview-hero'), hero);
+  assert.equal(document.activeElement, original.querySelector('summary'));
   view.applyBundleUpdate({ ...bundle, telemetry: { ...telemetry, monitor: { ...telemetry.monitor, trace_total: 1 } } });
   const current = view.element.querySelector('.monitor-trace'); assert.notEqual(current, original); assert.equal(current.open, true);
   assert.equal(document.activeElement, current.querySelector('summary'));
@@ -273,7 +281,7 @@ test('the adapter fails closed on dangling projection references', () => {
   assert.throws(() => overviewFixture(danglingFeature), error => error.code === 'UNKNOWN_ITEM');
 });
 
-test('the overview renders as a scannable dashboard: hero card, native attention list, tiles, first-class map', async () => {
+test('the overview puts actionable attention before plans and keeps supporting evidence available', async () => {
   const view = createOverviewView({ bundle });
   await settle();
   const root = view.element;
@@ -281,6 +289,8 @@ test('the overview renders as a scannable dashboard: hero card, native attention
   const hero = root.querySelector('[data-testid="overview-hero"]');
   assert.ok(hero, 'the hero status card leads the view');
   assert.equal(hero.querySelector('.overview-hero-title').textContent, 'Offline notebook');
+  hero.querySelector('.overview-review').click();
+  assert.equal(document.activeElement, root.querySelector('.overview-attention-control'), 'review jumps to the first actionable record');
   const identity = hero.querySelector('[data-testid="overview-identity"]');
   assert.match(identity.textContent, /LazyBuddy/);
   assert.match(identity.textContent, /repo:offline-notebook/);
@@ -300,7 +310,7 @@ test('the overview renders as a scannable dashboard: hero card, native attention
   // strip section between Attention and Metrics.
   const headings = headingsIn(root);
   assert.equal(headings.filter(node => node.tagName === 'H1').length, 0, 'the view itself promotes nothing to h1');
-  assert.deepEqual(headings.filter(node => node.tagName === 'H2').map(node => node.textContent), ['Offline notebook', 'Attention', 'Run monitor', 'Macro map', 'Harness activity', 'Plan lifecycle', 'Metrics']);
+  assert.deepEqual(headings.filter(node => node.tagName === 'H2').map(node => node.textContent), ['Offline notebook', 'Needs attention', 'Plans', 'Plan lifecycle', 'Run monitor', 'Project map', 'Project metrics', 'Metrics', 'Harness activity']);
   let rank = 1;
   for (const node of headings) {
     const next = Number(node.tagName[1]);
@@ -449,8 +459,9 @@ test('the overview decomposes into named components with token-driven micro-trea
     assert.equal(cell.querySelector('.overview-lifecycle-count').dataset.numeric, 'true', 'counts are tabular numerals');
     assert.match(cell.getAttribute('aria-label'), /open contributing records/);
   }
-  const activeFill = cells[0].querySelector('.overview-lifecycle-fill');
-  assert.equal(activeFill.getAttribute('style'), 'inline-size: 25%;', 'the fill is the real share (1 of 4 declared plans)');
+  const activeTrack = cells[0].querySelector('.overview-lifecycle-track');
+  assert.equal(activeTrack.getAttribute('value'), '1');
+  assert.equal(activeTrack.getAttribute('max'), '4');
   cells[0].click();
   const recordsPanel = view.element.querySelector('[data-testid="overview-records"]');
   assert.ok(recordsPanel.textContent.includes('Plans — active'), 'the strip cell opens its group records');
@@ -479,8 +490,7 @@ test('the overview decomposes into named components with token-driven micro-trea
   assert.equal(microBar([{ value: Number.NaN }]), null, 'non-finite parts render nothing');
   const two = microBar([{ value: 10 }, { value: 30 }]);
   assert.equal(two.querySelectorAll('.overview-microbar-segment').length, 2);
-  assert.match(two.children[0].getAttribute('style'), /inline-size: 25%/);
-  assert.match(two.children[1].getAttribute('style'), /inline-size: 75%/);
+  assert.equal(two.getAttribute('aria-hidden'), 'true', 'text carries the same values independently of the bar');
 
   // Freshness line: one meta line of observed facts; absence reads honestly.
   const line = view.element.querySelector('[data-testid="overview-freshness"]');
@@ -500,7 +510,7 @@ test('the attention queue is a native list whose rows open their contributing re
   const list = view.element.querySelector('[data-testid="overview-attention-list"]');
   assert.ok(list, 'the attention queue renders as a list');
   assert.equal(list.dataset.nativeList, 'true', 'the list opts into j/k traversal');
-  const rows = [...list.querySelectorAll('.overview-attention-control')];
+  const rows = [...view.element.querySelectorAll('.overview-attention-control')];
   assert.ok(rows.length >= 1, 'attention items render');
   const readinessRow = rows.find(row => row.dataset.queueId.startsWith('queue:readiness:'));
   assert.ok(readinessRow, 'blocked-readiness items are listed with their state');
@@ -591,7 +601,9 @@ test('keyboard traversal: graph arrows, tile roving, clause reachability, j/k ov
       document.activeElement.dispatchEvent({ type: 'keydown', key: 'ArrowLeft' });
       assert.equal(document.activeElement, tiles[0], 'ArrowLeft roves back');
       for (const clause of view.element.querySelectorAll('[data-clause-id][data-records]')) assert.equal(clause.tagName, 'BUTTON', 'link clauses are keyboard-reachable buttons');
-      const rows = [...view.element.querySelectorAll('.overview-attention-control')];
+      const more = view.element.querySelector('.overview-attention-more');
+      more.open = true;
+      const rows = [...more.querySelectorAll('.overview-attention-control')];
       rows[0].focus();
       document.activeElement.dispatchEvent({ type: 'keydown', key: 'j' });
       assert.equal(document.activeElement, rows[1], 'j walks down the native attention list');
@@ -656,7 +668,7 @@ test('project destinations are absent pre-init and present post-init (IO-2)', as
   assert.equal(initialized.element.dataset.initialized, 'true');
   const destinations = [...initialized.element.querySelectorAll('[data-destination]')];
   assert.equal(destinations.length, 8, 'all eight project destinations after init (V2-T4 adds health)');
-  assert.deepEqual(destinations.map(destination => destination.dataset.destination), PROJECT_DESTINATIONS.map(destination => destination.id));
+  assert.deepEqual(destinations.map(destination => destination.dataset.destination).sort(), PROJECT_DESTINATIONS.map(destination => destination.id).sort());
   assert.ok(initialized.element.querySelector('[data-testid="shell-title"]').textContent.includes('Offline notebook'), 'project name leads the shell');
   assert.match(initialized.element.querySelector('[data-testid="shell-context"]').textContent, /repo:offline-notebook/, 'repository identity in the header');
   assert.match(initialized.element.querySelector('[data-testid="shell-context"]').textContent, /main/, 'branch in the header');
@@ -718,17 +730,63 @@ test('a polling bundle swap keeps the map selection, the mode, the tabs and the 
   assert.match(shell.element.querySelector('[data-testid="shell-title"]').textContent, /refreshed/, 'the header reflects the new projection');
 });
 
-test('the empty attention queue renders an actionable empty state', async () => {
+test('Open canvas restores the active plan from Source and Back returns to Overview', async () => {
+  const plans = createPlansView(bundle.snapshot, { adapter: {
+    source: async id => ({ path: id, content: bundle.snapshot.plans.find(plan => plan.source.source_id === id).text }),
+  } });
+  const shell = createProjectShell({ projectionProvider: () => bundle, views: { plans } });
+  document.body.append(shell.element);
+  try {
+    const openCanvas = () => shell.element.querySelector('.overview-canvas-link').click();
+    openCanvas();
+    assert.equal(plans.element.querySelector('.plan-detail').dataset.planReaderId, 'plan:search');
+    plans.element.querySelector('[data-document-mode="source"]').click();
+    await settle();
+    assert.equal(plans.element.querySelector('.plan-summary').hidden, true);
+    shell.goBack();
+    openCanvas();
+    assert.equal(plans.element.querySelector('.plan-summary').hidden, false);
+    assert.equal(plans.element.querySelector('[data-document-mode="overview"]').getAttribute('aria-pressed'), 'true');
+    shell.goBack();
+    assert.equal(shell.getStats().activeDestination, 'overview');
+  } finally { shell.element.remove(); }
+});
+
+test('a planned visual work item opens directly in Canvas and is featured once', async () => {
+  const visual = structuredClone(bundle);
+  visual.snapshot.plans = visual.snapshot.plans.map(plan => ({ ...plan, declared_lifecycle: 'planned',
+    text: plan.id === 'plan:search' ? '# Plan\n\n```plan-widget\n{"type":"metrics","title":"Coverage","items":[{"label":"Capacity","value":42,"unit":"h"}]}\n```' : '# Plan' }));
+  const selected = [];
+  const view = createOverviewView({ bundle: visual, callbacks: { onOpenCanvas: id => selected.push(id) } });
+  document.body.append(view.element);
+  await settle();
+  const featured = view.element.querySelectorAll('.overview-canvas-featured');
+  assert.equal(featured.length, 1);
+  assert.match(featured[0].querySelector('.overview-canvas-metric').textContent, /Capacity42h/);
+  featured[0].click();
+  assert.deepEqual(selected, ['plan:search']);
+  view.dispose(); view.element.remove();
+});
+
+test('a quiet workspace leads with plans and an empty plan index links to Project', async () => {
   const quiet = structuredClone(bundle);
   quiet.snapshot.proposals = [];
   quiet.snapshot.plans = quiet.snapshot.plans.map(plan => ({ ...plan, stale_item_ids: [] }));
   quiet.readiness = Object.fromEntries(Object.entries(bundle.readiness).map(([planId, assessment]) => [planId, { ...assessment, blockers: [] }]));
-  const view = createOverviewView({ bundle: quiet });
+  const destinations = [];
+  const view = createOverviewView({ bundle: quiet, callbacks: { onNavigateDestination: id => destinations.push(id) } });
   await settle();
-  const empty = view.element.querySelector('[data-testid="overview-queue"] .lb-empty');
-  assert.ok(empty, 'the native empty state renders');
-  assert.ok(empty.querySelector('.lb-empty-title').textContent.length > 0, 'it says what will fill the view');
-  assert.ok(empty.querySelector('.lb-empty-detail').textContent.includes('proposals'), 'and how that happens');
+  assert.equal(view.element.querySelector('.overview-worklist').dataset.priority, 'plans');
+  assert.equal(view.element.querySelector('.overview-clear-note')?.textContent, 'No open items');
+  assert.equal(view.element.querySelector('.overview-review'), null);
+  const empty = {
+    ...quiet, snapshot: { ...quiet.snapshot, plans: [], summary: { ...quiet.snapshot.summary, plan_count: 0 } },
+    readiness: {}, planEdges: [], external_prerequisites: [],
+  };
+  view.applyBundleUpdate(empty);
+  assert.equal(view.element.querySelector('.overview-plan-empty .lb-empty-title').textContent, 'No plans yet');
+  view.element.querySelector('.overview-plan-empty button').click();
+  assert.deepEqual(destinations, ['project']);
 });
 
 test('live bundle refresh retains the map element, search focus, pan and zoom while applying fresh records', async () => {

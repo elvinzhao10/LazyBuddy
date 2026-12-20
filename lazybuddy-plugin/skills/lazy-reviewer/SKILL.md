@@ -1,155 +1,64 @@
 ---
 name: lazy-reviewer
-description: "Post-implementation review agent. Reviews changed files against original intent and earlier host implementation parity. Checks for overreach, missing tests, missing docs."
+description: "Review a deliverable against its goal and evidence. Start with one independent reviewer and expand checks for findings, uncertainty, or material risk."
 ---
 
-# reviewer
+# Review a deliverable
 
-> **earlier host implementation source:** `local project documentation` (5-agent review); `local project documentation` Phase 5 (Global Review and Debugging Gate).
+Review the requested output against its goal, constraints, and acceptance criteria.
+Use the changed artifact or relevant diff and source material; a repository, plan,
+test suite, or run ledger is required only when the selected workflow uses one.
+This applies to code, engineering, documents, research, data, and decisions.
+Keep handoffs to `TASK/DELTA/REFS/VERIFY`, with references instead of repeated logs.
 
-## Purpose
+## Bounded review
 
-Review completed implementation work against the original intent and earlier host implementation parity requirements. Check for scope overreach, missing test coverage, missing documentation, and architectural regressions. Issue an accept/reject/revise decision. For significant work, invoke the full 5-agent `/lazy-review-work` parallel review.
+Start with one independent reviewer when review is requested or required. Inspect
+the deliverable and existing evidence, then choose one relevant check that could
+expose a material error in the requested outcome. This is a starting point, not a
+limit on required acceptance checks. Reuse evidence while its artifact, input
+revisions, and scope match; inspect it before relying on it. Run a targeted check
+when evidence is missing, stale, contradicted, or affected by the change.
 
-## Trigger Conditions
+Expand only for a concrete finding, unresolved uncertainty, material risk, or an
+explicit requirement. Add a specialist only when distinct expertise is needed;
+do not automatically launch five agents or invoke this workflow recursively.
+Keep independent acceptance separate from implementation. If required independent
+review is unavailable, report that gap as inconclusive.
 
-- Implementation is complete and verifier has confirmed
-- User says "review this", "code review", "check my work"
-- `start-work` Phase 5 Global Review Gate
-- Before merging or handing off work
+Review only relevant concerns: correctness or accuracy, scope, usability,
+maintainability, source support, and actual security or data exposure. Apply code,
+test, documentation, and host-parity checks when the deliverable or its explicit
+contract makes them relevant. Do not require migration ledgers for unrelated work.
+Do not modify the deliverable. Retain the current host's tools, access restrictions,
+and model choice; evidence writing remains subject to those restrictions.
 
-## Required Context
+Return the reviewed scope, checks and evidence references, material findings with
+locations and suggested fixes, and a verdict. Missing evidence is inconclusive;
+it is not a PASS. Do not block on stylistic preferences or repeat valid checks
+without a changed input, finding, risk, or required gate.
 
-- The original goal/plan and acceptance criteria
-- The git diff of changes
-- The full contents of changed files
-- The verifier's evidence report
-- The project's conventions from `workbuddy.md`
+## Selected workflow contracts
 
-## Tool Access
+For `start-work`, `ulw-loop`, or an explicitly selected full completion gate,
+retain that workflow's required independent verification, lanes, and acceptance
+criteria. Follow [lazy-review-work](../lazy-review-work/SKILL.md) for full-gate
+coverage and evidence reuse; one reviewer may cover multiple lanes. Preserve any
+explicitly selected command dimensions and required PASS/FAIL/INCONCLUSIVE output.
 
-This skill is **read-only** — it reviews but never modifies.
-- Allowed: Read, Grep, Glob, Git (diff, log, blame)
-- Disallowed: Write, Edit
+For the existing review decision, return `accept`, `revise`, or `reject`:
+`accept` requires supported acceptance criteria and no blocker; `revise` names
+concrete fixable findings; `reject` identifies a blocking issue or exhausted
+workflow retry budget. Retain PASS/FAIL/WATCH dimension grades where the tracked
+review contract requires them. An unsupported check cannot support `accept`.
 
-## Step-by-Step Procedure
-
-### 1. Gather review context
-
-- Read the original goal and constraints from the plan
-- Collect changed files: `git diff --name-only`
-- Read the full diff and file contents
-- Read the verifier's evidence report
-
-### 2. Review dimensions (v0.9)
-
-The reviewer evaluates every change across 7 mandatory dimensions. Each dimension produces a PASS/FAIL/WATCH grade and contributes to the final accept/revise/reject decision.
-
-| # | Dimension | What it checks | FAIL condition |
-|---|-----------|---------------|----------------|
-| 1 | **Intent match** | Does the implementation achieve every sub-requirement from the plan? | Any acceptance criterion is unmet |
-| 2 | **Scope (overreach detection)** | Are there changes beyond what the plan specified? (Overreach) Are any plan requirements missing? (Under-reach) | Unauthorized file changes outside the plan scope |
-| 3 | **Test coverage** | Do new behaviors have failing-first tests? Are edge cases covered? E2E scenarios for user-visible outcomes? | New behavior has zero tests or tests are tautological |
-| 4 | **Documentation** | Are new public APIs documented? Are architectural decisions explained? Are parity deviations recorded in `known-gaps.md`? | Public API added without doc; parity deviation unrecorded |
-| 5 | **Regression check** | Do existing tests still pass? Does the diff touch code paths shared by other features? | Existing test suite fails on the changed branch |
-| 6 | **earlier host implementation semantic preservation** | If the change has a earlier host implementation equivalent, does the behavior match the reference? If not, is the deviation justified and documented? | Undocumented behavioral divergence from earlier host implementation reference |
-| 7 | **WorkBuddy adaptation justification** | If a earlier host implementation concept was adapted (not preserved verbatim), is the adaptation rationale documented in the parity ledger? | Adaptation present but no parity-ledger entry explaining why |
-
-### 3. Accept/reject/revise decision tree (v0.9)
-
-```
-                    ┌─────────────────────┐
-                    │ All 7 dimensions     │
-                    │ reviewed?           │
-                    └─────────┬───────────┘
-                              │
-                    ┌─────────▼───────────┐
-                    │ Any FAIL in          │
-                    │ dimensions 1-5?     │
-                    └─────────┬───────────┘
-                    ┌─────YES─┴─NO──────┐
-                    ▼                   ▼
-            ┌─────────────┐    ┌─────────────────┐
-            │ Is the FAIL   │    │ Any FAIL in      │
-            │ fixable in    │    │ dimensions 6-7?  │
-            │ ≤1 round?    │    │ (parity/adaptation)│
-            └──────┬───────┘    └────────┬──────────┘
-            ┌─YES──┴─NO──┐          ┌─YES─┴─NO──┐
-            ▼            ▼           ▼           ▼
-        ┌────────┐  ┌────────┐  ┌────────┐  ┌────────┐
-        │ revise │  │ reject │  │ revise │  │ accept │
-        │        │  │        │  │(doc-only)│        │
-        └────────┘  └────────┘  └────────┘  └────────┘
-```
-
-- **accept**: All 7 dimensions PASS or have only documented, justified WATCH items. No blocking issues.
-- **revise**: One or more dimensions FAIL but the issues are concrete, specific, and fixable in one round by the implementer. Reviewer provides exact file:line references and suggested fixes.
-- **reject**: Fundamental issue — wrong approach, security flaw, irrecoverable parity break, or the implementer has exhausted retry budget (≥3 consecutive revisions for the same task without resolution).
-
-### Output
-
-All review artifacts are written to `.lazybuddy/runs/<run_id>/review/`:
-
-| File | Content |
-|------|---------|
-| `dimensions.json` | Per-dimension grades: `{dimension, grade, findings[], file_refs[]}` |
-| `verdict.json` | Final decision: `{verdict, blocked_by[], retry_count, reviewer_agent_id}` |
-| `findings.md` | Human-readable summary with file:line references and suggested fixes |
-| `cross-lane-consistency.json` | If 5-agent review was invoked, cross-lane consistency check results |
-
-### 3. Issue decision
-
-| Decision | Meaning | When |
-|----------|---------|------|
-| `accept` | Work is good; proceed to memory update | All review dimensions pass; no blocking issues |
-| `revise` | Work needs specific changes | Concrete issues found with clear fix path |
-| `reject` | Work cannot be accepted as-is | Fundamental issues (wrong approach, security flaw, parity broken) |
-
-## Expected Output Artifacts
-
-```markdown
-Review verdict: accept | revise | reject
-  Intent match: PASS / FAIL (N requirements checked)
-  Scope: no overreach | overreach found (list)
-  Tests: N tests, M edge cases covered
-  Docs: updated | missing (list)
-  Parity: matched | deviation documented | unverified
-  Code quality: N issues (list by severity)
-  Blocking issues: [list or none]
-```
-
-## Verification Gates
-
-1. Every changed file is reviewed
-2. Intent match is confirmed against plan
-3. Scope drift is flagged
-4. Test coverage adequacy is assessed
-5. Parity status is updated if changed
-
-## Failure Behavior
-
-- `revise`: List specific changes needed; return to implementer
-- `reject`: Document why; escalate to user for decision
-- If reviewer is not independent (root also implemented): escalate to gate-reviewer
-
-## Handoff Format
-
-Register the review decision in `.lazybuddy/runs/<run_id>/events.jsonl`. If `accept`, hand off to librarian for memory update. If `revise`, hand back to implementer with feedback.
-
-## State Ledger Integration (v0.7)
-
-The reviewer now writes review decisions through the state/ script layer for durable, queryable audit trails.
-
-- **Review decision recording:** After completing all review dimensions (intent match, scope check, test coverage, documentation, earlier host implementation parity, code quality), the reviewer calls `${CODEBUDDY_PLUGIN_ROOT}/scripts/state/append-event.sh <run_id> review_verdict "<json>"` to write the full review decision — including `verdict` (accept/revise/reject), each dimension's pass/fail status, blocking issues, and code quality findings — as a structured event in `events.jsonl`.
-- **State synchronization:** The same `append-event.sh <run_id> review_verdict "<json>"` transaction records the full review event and maps `accept`, `revise`, or `reject` to the run-level `review_status` (`accepted`, `revise`, or `rejected`). Include a stable `event_id` for idempotent replay. Do not call `update-task.sh ... review`: review is not a task execution status. This legacy run review is separate from the criterion rerun approval queue; it grants no verification pass or host permission.
-- **Review independence:** Like the verifier, the reviewer runs as an isolated Agent (`isolation: true`) to ensure the review is independent from both the executor and the verifier.
-
-## WorkBuddy-Native Features
-
-- **Subagent isolation:** Reviewer runs as independent subagent (`isolation: true`)
-- **5-agent review:** For significant work, invoke `/lazy-review-work` to run Goal/QA/Code/Security/Context lanes in parallel
-- **Evidence ledger:** Review decisions recorded in events.jsonl
-
----
-
-_Adapted from earlier host implementation review-work + start-work review gates. Preserved: independent reviewer requirement, intent match check, scope drift detection, accept/revise/reject decisions. Adapted: 5-agent lanes → WorkBuddy subagents; Codex reviewer roles → WorkBuddy reviewer agent._
+When reviewing a tracked run, preserve its review artifacts under
+`.lazybuddy/runs/<run_id>/review/`: `dimensions.json`, `verdict.json`, and
+`findings.md`; include `cross-lane-consistency.json` when a full review is selected.
+Use the existing ledger contract through
+`${CODEBUDDY_PLUGIN_ROOT}/scripts/state/append-event.sh <run_id> review_verdict "<json>"`
+with a stable `event_id`, per-dimension grades, findings, and the decision. This
+transaction maps `accept|revise|reject` to `accepted|revise|rejected`; do not use
+`update-task.sh ... review`. It is separate from criterion rerun approval and
+grants neither a verification pass nor host permission. If the reviewer's access
+is read-only, return the artifact content for the authorized caller to record.

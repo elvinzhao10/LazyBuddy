@@ -3,6 +3,7 @@
  * typed tool request JSON (command_id/expected_revision/payload) from stdin and
  * prints one JSON line. Typed results (ok/valid/invalid/conflict/
  * not_initialized) exit 0; usage failures exit 65 with an UPPER_SNAKE code. */
+import { realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { executeProjectTool, CHAT_TOOL_ACTIONS } from './tools.mjs';
 import { ProjectBridgeError } from '../../project/cli.mjs';
@@ -32,6 +33,7 @@ async function main(argv) {
     options[key] = argv[index + 1];
   }
   for (const key of ['projectRoot', 'projectId', 'actor', 'action']) {
+    if (key === 'projectId' && options.action === 'project.context' && (options[key] === undefined || options[key] === '')) continue;
     if (typeof options[key] !== 'string' || !options[key]) throw new ProjectBridgeError('INVALID_OPTIONS');
   }
   if (!CHAT_TOOL_ACTIONS.includes(options.action)) throw new ProjectBridgeError('UNKNOWN_CHAT_TOOL_ACTION');
@@ -42,7 +44,10 @@ async function main(argv) {
   process.stdout.write(output + '\n');
 }
 
-if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+if (import.meta.main ?? (process.argv[1] && (
+  pathToFileURL(process.argv[1]).href === import.meta.url
+  || pathToFileURL(realpathSync(process.argv[1])).href === import.meta.url
+))) {
   main(process.argv.slice(2)).catch(error => {
     const code = typeof error.code === 'string' && /^[A-Z][A-Z0-9_]{0,127}$/.test(error.code) ? error.code : 'CHAT_TOOL_FAILED';
     process.stderr.write(code + '\n'); process.exitCode = 65;

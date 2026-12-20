@@ -13,7 +13,7 @@ tools:
 disallowedTools:
   - Edit
 skills:
-  - migration-planner
+  - lazy-migration-planner
 ---
 
 # lazybuddy-migration-planner (Migration Planner)

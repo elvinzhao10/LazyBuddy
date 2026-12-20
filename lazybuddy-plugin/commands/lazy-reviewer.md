@@ -1,42 +1,22 @@
 ---
-description: "Multi-dimensional code and design reviewer. Reviews implementation across 5 dimensions: correctness, code quality, security, design coherence, and context completeness. Issues PASS/FAIL/INCONCLUSIVE per dimension with actionable findings."
+description: "Review a deliverable against its goal and evidence. Report PASS, FAIL or INCONCLUSIVE for the selected dimensions."
 ---
 
+Use the `lazy-reviewer` skill for this request.
+
 # /lazy-reviewer
-
-Multi-dimensional code and design reviewer. Reviews implementation across 5 independent dimensions: correctness, code quality, security, design coherence, and context completeness. Each dimension issues a PASS/FAIL/INCONCLUSIVE verdict with specific, actionable findings.
-
-## Usage
 
 ```
 /lazy-reviewer [--dimensions=all|correctness,security,...] [--files=<glob>]
 ```
 
-## Inputs
+Review the deliverable or selected files against the goal, constraints, and
+current evidence. With no dimensions specified, choose the checks relevant to
+the deliverable. An explicit list limits the review to those dimensions.
+`--dimensions=all` requests correctness, code quality, security, design
+coherence, and context completeness. Apply an assigned formal gate when the
+current workflow requires it.
 
-- Changed files (diff against base or plan scope)
-- Plan reference and acceptance criteria
-- Implementation evidence from `.lazybuddy/runs/<run_id>/`
-
-## Outputs
-
-- Per-dimension verdict: PASS | FAIL | INCONCLUSIVE
-- Actionable findings with file:line references
-- Aggregate verdict (all 5 must PASS)
-
-## Success Criteria
-
-1. All 5 dimensions have a terminal verdict
-2. Every FAIL includes a specific, actionable finding
-3. Every INCONCLUSIVE documents what's missing
-4. Findings reference exact file:line locations
-
-## Constitution
-
-This command is governed by its package-local skill contract below.
-
-Do not claim completion without verification.
-
-## Skill
-
-See `../skills/lazy-reviewer/SKILL.md` for the full review protocol, per-dimension criteria, review evidence format, and the Momus/Metis review framework.
+Return PASS, FAIL, or INCONCLUSIVE for each required dimension and an
+aggregate verdict for that scope. Cite concrete evidence and actionable
+findings. Explain missing evidence for any INCONCLUSIVE result.

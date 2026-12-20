@@ -2,64 +2,68 @@
 
 ![LazyBuddy](lazybuddy-banner.jpg)
 
-[![Current release v1.4.1](https://img.shields.io/badge/release-1.4.1-0d9488)](https://github.com/elvinzhao10/LazyBuddy/releases/latest)
-[![CI](https://github.com/elvinzhao10/LazyBuddy/actions/workflows/ci.yml/badge.svg)](https://github.com/elvinzhao10/LazyBuddy/actions/workflows/ci.yml)
-[![MIT License](https://img.shields.io/badge/license-MIT-silver)](LICENSE)
+**A native workspace for AI-assisted project work in CodeBuddy and WorkBuddy.**
 
-**Plan, build, and verify in CodeBuddy and WorkBuddy.**
+LazySeries helps you research, plan, build, review and hand off work with your existing assistant. Ask in natural language. Larger tasks can use native parallel workers, a shared project record and an interactive Canvas. Simple tasks stay direct.
 
-Turn coding requests into focused work, editable plans, and results you can check. Small changes stay direct. Larger tasks get the structure they need.
+**Current release v2.0.0** brings the six LazySeries integrations to one visual project workspace. The assistant stays in your chosen app, using its native tools and worker capabilities.
 
-[Get started](#get-started) · [Dashboard](#dashboard) · [Host setup](#host-setup) · [Documentation](docs/README.md) · [Release notes](RELEASE_NOTES.md)
+[Get started](#get-started) · [Dashboard](#dashboard) · [Workflow examples](docs/reference/workflows-2.0.0.md) · [Host setup](#host-setup) · [Documentation](docs/README.md) · [Release notes](RELEASE_NOTES.md)
 
-## Work you can pick up again
+## Why 2.0?
 
-| You want to… | LazyBuddy helps you… |
+The earlier workflow harness focused on coding, durable plans and verification. Version 2.0 expands that foundation into day-to-day project work.
+
+| What you see | What changes in the work |
 | --- | --- |
-| Fix something small | Make the change and run a focused check. |
-| Build something larger | Keep an editable Markdown plan with tasks and checkpoints. |
-| Know what actually passed | Review verification results and the evidence behind them. |
-| Continue later | Resume with project decisions, context, and progress intact. |
+| Focused Canvas with insights, work and context | Browse a complex plan through interactive charts, decisions, workflows and source-backed details. |
+| Native visualization tool | Ask for a new widget or update an existing title. The tool discovers accepted revisions and saves through the project command, preserving edit history. |
+| Agents view | Follow reported worker activity, outcomes and dependencies, then inspect individual attempts. |
+| Adaptive coordination | Use a direct session for a clear task and native parallel workers for independent research or construction. |
+| Focused evidence | Verify the actual result and meaningful edge cases. Retain decisions and handovers between sessions. |
+
+The shared project model, Canvas and visualization formats work across the family. Model providers, worker scheduling, peer messages, cancellation, permissions and live tools remain native to each host. Availability is listed in the host guide.
+
+## One workspace, different kinds of work
+
+- **Research and analysis** — delegate independent source questions, compare findings and preserve decisions.
+- **Engineering and delivery** — plan dependencies, implement, run focused checks and track blockers.
+- **Operations and writing** — reconcile inputs, build schedules or handovers and revise them when facts change.
 
 ## Dashboard
 
-See project plans, execution progress, verification, Git activity, evidence, and research in one local browser dashboard. Execution and verified completion are shown separately.
+![LazySeries Canvas with a generated plan and interactive widgets](docs/images/dashboard-canvas.png)
 
-![LazyBuddy dashboard showing project progress and verification](docs/images/dashboard-overview.jpg)
+Canvas combines the plan, metrics, charts, workflows and decisions. Select a chart period to inspect exact values. Agents can generate and update widgets using the native project interface; humans can edit registered source or use the visual editor.
 
-*Local browser dashboard with recorded demo data.*
+![LazySeries Agents view with progress and worker activity](docs/images/dashboard-agents.png)
 
-<details>
-<summary>Explore Plans and Health</summary>
-
-**Plans** — review tasks, source context, and revisions.
-
-![LazyBuddy Plans view](docs/images/dashboard-plans.jpg)
-
-**Health** — inspect the package’s components and available observations.
-
-![LazyBuddy Health view](docs/images/dashboard-health.jpg)
-
-</details>
+Agents shows native worker observations, recorded outcomes and linked run details when the host exposes them. A recorded task outcome and verified completion have separate meanings. Screenshots show example project data.
 
 ## Get started
 
 **Requirements:** Node.js **24** (recommended) or **22**, Git, and **Python 3.11+**.
 
-Choose your app in the [installation guide](docs/03-install-and-host-verification.md). For guided setup, paste this into your coding assistant:
+**Install:** use the [v2.0.0 release page](https://github.com/elvinzhao10/LazyBuddy/releases/tag/v2.0.0) when the tag and assets are available. Check `SHA256SUMS` before using the archive. The [installation guide](docs/03-install-and-host-verification.md) covers the native host route, upgrade and recovery.
+
+For guided setup, paste this into your assistant:
 
 ```text
 Help me set up LazyBuddy for this project:
-https://github.com/elvinzhao10/LazyBuddy
+https://github.com/elvinzhao10/LazyBuddy/tree/v2.0.0
 Follow AGENTS.md and the installation guide for my app.
+Use the official v2.0.0 tag and the verified release archive.
 Explain the setup and confirm the integration in a fresh session.
 ```
 
-Prefer manual setup? Follow the same [step-by-step guide](docs/03-install-and-host-verification.md). After loading the integration, try a small request:
+After setup, open a project and try:
 
 ```text
-Fix the failing test and run the relevant checks.
+Read the project sources. Make a concise plan, produce the requested result,
+show important decisions and progress in the dashboard, and verify what matters.
 ```
+
+Ask the assistant to open the project dashboard. Use the returned local URL in your host's browser and connect using the supplied credential file. See the [2.0 workspace tutorial](docs/reference/workflows-2.0.0.md#canvas-and-agents) for navigation and the [installation guide](docs/03-install-and-host-verification.md) for setup and recovery.
 
 ## Use the amount of structure you need
 
@@ -76,12 +80,14 @@ You can also use `/lazy-ulw-plan <goal>` and `/lazy-start-work <plan>` where you
 
 ## Host setup
 
+[Host versions and observed compatibility](docs/reference/host-status-2.0.0.md).
+
 | Client | Integration |
 | --- | --- |
-| CodeBuddy CLI / IDE | Native marketplace integration. |
+| CodeBuddy CN CLI / IDE | Native marketplace integration. |
 | WorkBuddy | Full-plugin support depends on the app build; Skills and MCP are available as a recovery route. |
 
-App capabilities vary by version and client. Use the [host guide](docs/reference/native-integration-1.4.1.md) for compatibility and setup. The local browser dashboard is separate from the host app.
+The mainland Chinese CodeBuddy and WorkBuddy releases are the primary acceptance targets. Maintained international builds may share the integration, but are outside the tested 2.0 installation routes. App capabilities vary by version and client. Use the [host guide for 2.0](docs/reference/host-status-2.0.0.md) for compatibility and setup. The local dashboard opens in the supported host browser or a same-machine browser.
 
 ## Documentation
 
@@ -89,11 +95,11 @@ App capabilities vary by version and client. Use the [host guide](docs/reference
 - [Everyday workflows](docs/04-workflow-playbooks.md)
 - [Dashboard and package capabilities](docs/README.md)
 - [Update, recover, or remove an installation](docs/reference/host-routes.md)
-- [What changed in 1.4.1](RELEASE_NOTES.md)
+- [What changed in 2.0.0](RELEASE_NOTES.md)
 
 ## LazySeries family
 
-Choose the integration for your coding app. Each package runs independently.
+Choose the integration for your assistant. Each package runs independently.
 
 | Project | Host |
 | --- | --- |
@@ -101,7 +107,7 @@ Choose the integration for your coding app. Each package runs independently.
 | [LazyTrae](https://github.com/elvinzhao10/LazyTrae) | TRAE |
 | [LazyQoder](https://github.com/elvinzhao10/LazyQoder) | Qoder |
 | [LazyZCode](https://github.com/elvinzhao10/LazyZCode) | ZCode |
-| [LazyKimi](https://github.com/elvinzhao10/LazyKimi) | Kimi Code · Kimi Work (experimental) |
+| [LazyKimi](https://github.com/elvinzhao10/LazyKimi) | Kimi Code |
 | [LazyDeepSeek](https://github.com/elvinzhao10/LazyDeepSeek) | DeepSeek Harness |
 
 ## Contributing

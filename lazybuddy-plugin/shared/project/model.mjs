@@ -267,11 +267,13 @@ function runCancelRequest(state, payload, context) {
 }
 
 function artifactRegister(state, payload, context) {
+  if (payload.plan_id !== undefined && !state.plans.some(plan => plan.id === payload.plan_id)) {
+    fail('UNKNOWN_PLAN', 'An artifact can only link to an existing plan');
+  }
   if ((state.artifacts ?? []).some(entry => entry.id === payload.id || entry.path === payload.path)) {
     fail('DUPLICATE_ID', 'An artifact identity or path is already registered');
   }
-  (state.artifacts ??= []).push({ id: payload.id, type: payload.type, producer: payload.producer,
-    path: payload.path, sha256: payload.sha256 ?? null,
+  (state.artifacts ??= []).push({ ...payload, sha256: payload.sha256 ?? null,
     registered_by: context.actor, registered_at: context.occurredAt });
   return [payload.id];
 }

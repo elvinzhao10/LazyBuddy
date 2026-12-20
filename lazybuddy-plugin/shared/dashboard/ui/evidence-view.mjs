@@ -22,6 +22,50 @@ import {
   button, dataTable, element, emptyState, formField, segmentedControl, skeleton, statusChip,
 } from './components.mjs';
 
+const PREVIEW_GRID_ROWS = 30;
+const PREVIEW_GRID_COLUMNS = 16;
+
+export function delimitedPreviewRows(preview) {
+  const extension = /\.(csv|tsv)$/i.exec(preview.source_path ?? '')?.[1].toLowerCase();
+  if (!extension || preview.kind !== 'text' || !preview.text || preview.text.truncated) return null;
+  const delimiter = extension === 'csv' ? ',' : '\t';
+  const content = preview.text.content.replace(/^\uFEFF/, '');
+  const field = new RegExp(`"((?:[^"]|"")*)"|([^"\\r\\n${delimiter}]*)`, 'y');
+  let offset = 0;
+  let row = [];
+  let headings;
+  let count = 0;
+  const rows = [];
+  while (true) {
+    field.lastIndex = offset;
+    const match = field.exec(content);
+    if (!match) return null;
+    offset = field.lastIndex;
+    row.push(match[1] === undefined ? match[2] : match[1].replaceAll('""', '"'));
+    if (row.length > PREVIEW_GRID_COLUMNS) return null;
+
+    const next = content[offset];
+    if (next === delimiter) {
+      offset++;
+      continue;
+    }
+    if (next !== undefined && next !== '\r' && next !== '\n') return null;
+    if (!headings) {
+      if (row.length < 2 || row.every(cell => !cell.trim())) return null;
+      headings = row.map((label, index) => ({ label: label || `Column ${index + 1}` }));
+    } else {
+      if (row.length !== headings.length) return null;
+      count++;
+      if (rows.length < PREVIEW_GRID_ROWS) rows.push(row);
+    }
+    if (next === '\r' && content[offset + 1] === '\n') offset += 2;
+    else if (next !== undefined) offset++;
+    if (offset === content.length) break;
+    row = [];
+  }
+  return { columns: headings, rows, count };
+}
+
 const NAVIGATION_SCOPES = ['global', 'task', 'gate', 'plan', 'feature'];
 const STATUSES = ['available', 'missing', 'moved', 'redacted', 'unsupported', 'inaccessible'];
 const CHIP_STATES = { available: 'active', missing: 'failed', moved: 'stale', redacted: 'attention',
@@ -71,6 +115,131 @@ function entryMatchesFilter(entry, tokens) {
   return true;
 }
 
+function previewRenderer(inspector) {
+  function previewBlockNode(block) {
+    // Inert by construction: every artifact byte renders through textContent.
+    if (block.type === 'heading') return element(`h${Math.min(6, 3 + (block.level ?? 1))}`, 'evidence-preview-heading', block.text);
+    if (block.type === 'quote') return element('blockquote', 'evidence-preview-quote', block.text);
+    if (block.type === 'list_item') return element('li', '', block.text);
+    if (block.type === 'code') {
+      const pre = element('pre', 'evidence-preview-code');
+      pre.append(element('code', '', block.text));
+      return pre;
+    }
+    return element('p', 'evidence-preview-paragraph', block.text);
+  }
+
+  function renderPreviewBody(previewArea, preview) {
+    previewArea.dataset.previewKind = String(preview?.kind ?? 'none');
+    previewArea.dataset.previewAvailable = String(Boolean(preview?.available));
+    if (!preview) {
+      previewArea.append(element('p', 'meta', 'No preview requested yet. Select an artifact to read its safe preview.'));
+      return;
+    }
+    previewArea.append(element('p', 'meta', `original file: ${preview.original?.link ?? preview.source_path ?? 'unknown'}`));
+    if (!preview.available) {
+      const changed = preview.reason === 'artifact_redacted';
+      if (changed) {
+        inspector.querySelector('.evidence-pane-status')?.replaceChildren(
+          statusChip({ state: 'attention', label: 'Changed since capture' }));
+        inspector.querySelector('.evidence-pane-provenance').textContent =
+          'The current file differs from the recorded digest.';
+      }
+      const reason = element('p', 'meta evidence-preview-unavailable', changed
+        ? 'Refresh Evidence to update the index.'
+        : `preview unavailable — reason: ${preview.reason ?? 'unknown'}`);
+      reason.dataset.reason = preview.reason ?? 'unknown';
+      previewArea.append(reason);
+      return;
+    }
+    if (preview.kind === 'markdown') {
+      const body = element('div', 'evidence-preview-markdown stack');
+      const listItems = [];
+      for (const block of preview.blocks ?? []) {
+        if (block.type === 'list_item') { listItems.push(block); continue; }
+        if (listItems.length) {
+          const list = element('ul', 'evidence-preview-list');
+          for (const item of listItems.splice(0)) list.append(previewBlockNode(item));
+          body.append(list);
+        }
+        body.append(previewBlockNode(block));
+      }
+      if (listItems.length) {
+        const list = element('ul', 'evidence-preview-list');
+        for (const item of listItems) list.append(previewBlockNode(item));
+        body.append(list);
+      }
+      previewArea.append(body);
+      const report = preview.sanitization ?? { removed_html_tags: 0, removed_script_blocks: 0, removed_js_urls: 0, links: [] };
+      const linksKept = (report.links ?? []).map(link => `${link.text} → ${link.href}`).join(' · ');
+      previewArea.append(element('p', 'meta evidence-preview-sanitization',
+        `sanitization report: ${report.removed_script_blocks} script block${report.removed_script_blocks === 1 ? '' : 's'} removed · ${report.removed_html_tags} tag${report.removed_html_tags === 1 ? '' : 's'} stripped · ${report.removed_js_urls} unsafe URL${report.removed_js_urls === 1 ? '' : 's'} removed${linksKept ? ` · links kept as text: ${linksKept}` : ''} · sanitized by the artifact package, rendered as text`));
+      return;
+    }
+    if (preview.kind === 'image' && preview.image) {
+      const image = element('img', 'evidence-preview-image');
+      image.setAttribute('src', preview.image.data_url);
+      image.setAttribute('alt', `screenshot preview of ${preview.source_path}`);
+      previewArea.append(image);
+      previewArea.append(element('p', 'meta', `image ${preview.image.bytes} bytes · sha256 ${preview.image.sha256?.slice(0, 12)}… · data URL from the artifact package (fixed mime allowlist)`));
+      return;
+    }
+    if (preview.kind === 'json') {
+      const pre = element('pre', 'evidence-preview-code');
+      pre.append(element('code', '', preview.json?.canonical ?? preview.text?.content ?? ''));
+      previewArea.append(pre);
+      previewArea.append(element('p', 'meta', preview.json
+        ? `canonical JSON · truncated: ${preview.json.truncated ? `yes — ${preview.json.canonical.length} of ${preview.json.total_bytes} bytes` : 'no'}`
+        : 'invalid JSON — rendered as text data'));
+      return;
+    }
+    const content = preview.text?.content ?? '';
+    const pre = element('pre', 'evidence-preview-code');
+    pre.append(element('code', '', content));
+    const grid = delimitedPreviewRows(preview);
+    if (grid) {
+      const count = grid.count > grid.rows.length
+        ? `First ${grid.rows.length} of ${grid.count} rows`
+        : `${grid.count} ${grid.count === 1 ? 'row' : 'rows'}`;
+      const summary = element('p', 'meta evidence-preview-table-count', `${count} · First row used as headings`);
+      const table = dataTable({ columns: grid.columns, rows: grid.rows, testid: 'evidence-data-preview' });
+      table.classList.add('evidence-preview-table');
+      table.tabIndex = 0;
+      table.setAttribute('role', 'region');
+      table.setAttribute('aria-label', 'Evidence data');
+      const original = element('details', 'evidence-preview-original');
+      original.append(element('summary', '', 'Original text'), pre);
+      previewArea.append(summary, table, original);
+    } else {
+      previewArea.append(pre);
+    }
+    if (preview.text) {
+      previewArea.append(element('p', 'meta', preview.text.truncated
+        ? `truncated at ${preview.text.content.length} of ${preview.text.total_bytes} bytes — preview truncation is always flagged`
+        : `${preview.text.total_bytes} bytes · complete`));
+    }
+  }
+
+  return renderPreviewBody;
+}
+
+export function registeredEvidenceReader(record, preview) {
+  const pane = element('div', 'evidence-item-reader stack');
+  const status = element('span', 'evidence-pane-status');
+  status.setAttribute('role', 'status');
+  status.append(statusChip({ state: preview.available ? 'neutral' : 'unavailable',
+    label: preview.available ? 'Preview available' : 'Preview unavailable' }));
+  const area = element('div', 'evidence-preview stack');
+  area.dataset.testid = 'evidence-preview';
+  const details = element('details', 'evidence-item-details');
+  details.append(element('summary', '', 'Artifact details'), element('code', 'evidence-row-id', record.id),
+    element('p', 'meta', `${record.type} · ${record.producer}${record.plan_id ? ` · ${record.plan_id}` : ''}`),
+    element('p', 'meta evidence-pane-provenance', record.sha256 ? `Registered SHA-256 · ${record.sha256}` : 'No digest registered.'));
+  pane.append(status, area, details);
+  previewRenderer(pane)(area, preview);
+  return pane;
+}
+
 export function createEvidenceView({ fixture: initialFixture, nav = { scope: 'global' }, page = 1,
   mode = 'table', loadPage, loadPreview, callbacks = {} }) {
   let currentFixture = structuredClone(validateFixture(initialFixture));
@@ -89,8 +258,8 @@ export function createEvidenceView({ fixture: initialFixture, nav = { scope: 'gl
   let filterMatches = null; // null = lens off; array = matching entries of the current scope
   let filterPage = 1;
   let previewRevision = 0;
+  let selectedPreview = null;
   let scopeIndexPending = null;
-  const previewCache = new Map();
   const scopeIndexCache = new Map(); // scope key -> every recorded page entry, concatenated
 
   const root = element('section', 'evidence-view stack');
@@ -121,6 +290,7 @@ export function createEvidenceView({ fixture: initialFixture, nav = { scope: 'gl
   collectionHost.dataset.testid = 'evidence-collection';
 
   const inspector = element('aside', 'panel evidence-inspector stack');
+  const renderPreviewBody = previewRenderer(inspector);
   inspector.dataset.testid = 'evidence-inspector';
   inspector.tabIndex = 0;
   inspector.setAttribute('role', 'region');
@@ -342,7 +512,7 @@ export function createEvidenceView({ fixture: initialFixture, nav = { scope: 'gl
     control.append(headSpan);
     if (withPath) control.append(element('code', 'evidence-row-path', entry.path));
     control.title = entry.provenance ?? ''; // supplementary; the reading pane carries the full sentences
-    control.addEventListener('click', () => select(entry.id));
+    control.addEventListener('click', () => selectFromIndex(entry.id));
     return control;
   }
 
@@ -373,6 +543,9 @@ export function createEvidenceView({ fixture: initialFixture, nav = { scope: 'gl
       ? `${navLabelOf(currentNav)} · filter "${filterQuery}" · ${filterMatches.length} match${filterMatches.length === 1 ? '' : 'es'} of ${lastPage?.total ?? '?'} indexed — the lens narrows recorded pages only`
       : `${navLabelOf(currentNav)} · ${lastPage?.total ?? 0} indexed artifact${(lastPage?.total ?? 0) === 1 ? '' : 's'} · every page reports its own total`;
     const table = dataTable({ columns, rows, caption, testid: 'evidence-index-table' });
+    table.tabIndex = 0;
+    table.setAttribute('role', 'region');
+    table.setAttribute('aria-label', 'Evidence index');
     table.dataset.testid = 'evidence-index'; // the scroll wrapper carries the view-level state
     table.dataset.nativeList = 'true'; // j/k traversal through the T11 focus layer
     table.dataset.scopeKey = currentNav ? navKeyOf(currentNav) : 'global';
@@ -474,83 +647,6 @@ export function createEvidenceView({ fixture: initialFixture, nav = { scope: 'gl
     collectionHost.append(currentMode === 'list' ? renderIndexList(shown) : renderIndexTable(shown));
   }
 
-  function previewBlockNode(block) {
-    // Inert by construction: every artifact byte renders through textContent.
-    if (block.type === 'heading') return element(`h${Math.min(6, 3 + (block.level ?? 1))}`, 'evidence-preview-heading', block.text);
-    if (block.type === 'quote') return element('blockquote', 'evidence-preview-quote', block.text);
-    if (block.type === 'list_item') return element('li', '', block.text);
-    if (block.type === 'code') {
-      const pre = element('pre', 'evidence-preview-code');
-      pre.append(element('code', '', block.text));
-      return pre;
-    }
-    return element('p', 'evidence-preview-paragraph', block.text);
-  }
-
-  function renderPreviewBody(previewArea, preview) {
-    previewArea.dataset.previewKind = String(preview?.kind ?? 'none');
-    previewArea.dataset.previewAvailable = String(Boolean(preview?.available));
-    if (!preview) {
-      previewArea.append(element('p', 'meta', 'No preview requested yet. Select an artifact to read its safe preview.'));
-      return;
-    }
-    previewArea.append(element('p', 'meta', `original file: ${preview.original?.link ?? preview.source_path ?? 'unknown'}`));
-    if (!preview.available) {
-      previewArea.append(element('p', 'meta evidence-preview-unavailable', `preview unavailable — reason: ${preview.reason ?? 'unknown'}`));
-      return;
-    }
-    if (preview.kind === 'markdown') {
-      const body = element('div', 'evidence-preview-markdown stack');
-      const listItems = [];
-      for (const block of preview.blocks ?? []) {
-        if (block.type === 'list_item') { listItems.push(block); continue; }
-        if (listItems.length) {
-          const list = element('ul', 'evidence-preview-list');
-          for (const item of listItems.splice(0)) list.append(previewBlockNode(item));
-          body.append(list);
-        }
-        body.append(previewBlockNode(block));
-      }
-      if (listItems.length) {
-        const list = element('ul', 'evidence-preview-list');
-        for (const item of listItems) list.append(previewBlockNode(item));
-        body.append(list);
-      }
-      previewArea.append(body);
-      const report = preview.sanitization ?? { removed_html_tags: 0, removed_script_blocks: 0, removed_js_urls: 0, links: [] };
-      const linksKept = (report.links ?? []).map(link => `${link.text} → ${link.href}`).join(' · ');
-      previewArea.append(element('p', 'meta evidence-preview-sanitization',
-        `sanitization report: ${report.removed_script_blocks} script block${report.removed_script_blocks === 1 ? '' : 's'} removed · ${report.removed_html_tags} tag${report.removed_html_tags === 1 ? '' : 's'} stripped · ${report.removed_js_urls} unsafe URL${report.removed_js_urls === 1 ? '' : 's'} removed${linksKept ? ` · links kept as text: ${linksKept}` : ''} · sanitized by the artifact package, rendered as text`));
-      return;
-    }
-    if (preview.kind === 'image' && preview.image) {
-      const image = element('img', 'evidence-preview-image');
-      image.setAttribute('src', preview.image.data_url);
-      image.setAttribute('alt', `screenshot preview of ${preview.source_path}`);
-      previewArea.append(image);
-      previewArea.append(element('p', 'meta', `image ${preview.image.bytes} bytes · sha256 ${preview.image.sha256?.slice(0, 12)}… · data URL from the artifact package (fixed mime allowlist)`));
-      return;
-    }
-    if (preview.kind === 'json') {
-      const pre = element('pre', 'evidence-preview-code');
-      pre.append(element('code', '', preview.json?.canonical ?? preview.text?.content ?? ''));
-      previewArea.append(pre);
-      previewArea.append(element('p', 'meta', preview.json
-        ? `canonical JSON · truncated: ${preview.json.truncated ? `yes — ${preview.json.canonical.length} of ${preview.json.total_bytes} bytes` : 'no'}`
-        : 'invalid JSON — rendered as text data'));
-      return;
-    }
-    const content = preview.text?.content ?? '';
-    const pre = element('pre', 'evidence-preview-code');
-    pre.append(element('code', '', content));
-    previewArea.append(pre);
-    if (preview.text) {
-      previewArea.append(element('p', 'meta', preview.text.truncated
-        ? `truncated at ${preview.text.content.length} of ${preview.text.total_bytes} bytes — preview truncation is always flagged`
-        : `${preview.text.total_bytes} bytes · complete`));
-    }
-  }
-
   function renderInspector() {
     inspector.replaceChildren(element('h3', '', 'Reading pane'));
     const entry = selectedArtifactId ? entryOf(selectedArtifactId) : null;
@@ -565,19 +661,21 @@ export function createEvidenceView({ fixture: initialFixture, nav = { scope: 'gl
     }
     const headSpan = element('span', 'cluster');
     headSpan.append(element('code', 'evidence-row-id', entry.id));
-    headSpan.append(statusChip({ state: CHIP_STATES[entry.status] ?? 'unavailable', label: entry.stateSentence }));
+    const statusSlot = element('span', 'evidence-pane-status');
+    statusSlot.append(statusChip({ state: CHIP_STATES[entry.status] ?? 'unavailable', label: entry.stateSentence }));
+    headSpan.append(statusSlot);
     inspector.append(headSpan);
     inspector.append(element('code', 'evidence-row-path', entry.path));
     inspector.append(element('p', 'meta', entry.appliesTo));
-    inspector.append(element('p', 'meta', `${entry.provenance}${entry.registered ? ` · registered by ${entry.registered.producer}` : ''}${entry.origins.length ? ` · origins: ${entry.origins.join('+')}` : ''}`));
+    inspector.append(element('p', 'meta evidence-pane-provenance', `${entry.provenance}${entry.registered ? ` · registered by ${entry.registered.producer}` : ''}${entry.origins.length ? ` · origins: ${entry.origins.join('+')}` : ''}`));
     const versions = element('span', 'cluster evidence-versions evidence-pane-versions');
     for (const version of entry.versions ?? []) versions.append(versionChip(version));
     if (versions.childNodes.length) inspector.append(versions);
 
     const previewArea = element('div', 'evidence-preview stack');
     previewArea.dataset.testid = 'evidence-preview';
-    if (previewCache.has(entry.id)) {
-      renderPreviewBody(previewArea, previewCache.get(entry.id));
+    if (selectedPreview) {
+      renderPreviewBody(previewArea, selectedPreview);
     } else {
       previewArea.dataset.previewKind = 'loading';
       previewArea.append(skeleton({ lines: 4, testid: 'evidence-preview-loading', label: 'Loading the safe preview' }));
@@ -590,21 +688,13 @@ export function createEvidenceView({ fixture: initialFixture, nav = { scope: 'gl
   async function loadPreviewFor(entry) {
     const revision = ++previewRevision;
     const previewArea = () => inspector.querySelector('[data-testid="evidence-preview"]');
-    if (previewCache.has(entry.id)) {
-      const area = previewArea();
-      if (area) {
-        area.replaceChildren();
-        renderPreviewBody(area, previewCache.get(entry.id));
-      }
-      return previewCache.get(entry.id);
-    }
     try {
       const reply = await loadPreview(structuredClone(entry));
       if (revision !== previewRevision) return reply ?? null; // a newer selection superseded this reply
       // A loader that explicitly resolves nothing is a request that found no
       // recorded preview — recorded as such, never as "not requested yet".
       const preview = reply ?? { artifact_id: entry.id, available: false, reason: 'preview_not_recorded' };
-      previewCache.set(entry.id, structuredClone(preview));
+      selectedPreview = structuredClone(preview);
       const area = previewArea();
       if (area) {
         area.replaceChildren();
@@ -861,6 +951,8 @@ export function createEvidenceView({ fixture: initialFixture, nav = { scope: 'gl
     if (id != null && !entryOf(id)) return Promise.resolve(null);
     selectedArtifactId = id;
     previewRequestedFor = id;
+    selectedPreview = null;
+    if (id == null) previewRevision += 1;
     for (const control of root.querySelectorAll('.evidence-row')) {
       control.setAttribute('aria-pressed', String(control.dataset.artifactId === selectedArtifactId));
     }
@@ -868,6 +960,17 @@ export function createEvidenceView({ fixture: initialFixture, nav = { scope: 'gl
     callbacks.onSelect?.({ artifactId: id, nav: structuredClone(currentNav) });
     if (id == null) return Promise.resolve(null);
     return Promise.resolve(loadPreviewFor(entryOf(id)));
+  }
+
+  function selectFromIndex(id) {
+    const selection = select(id);
+    const paneTop = inspector.getBoundingClientRect?.().top;
+    const indexBottom = main.getBoundingClientRect?.().bottom;
+    if (paneTop >= indexBottom) {
+      inspector.focus({ preventScroll: true });
+      inspector.scrollIntoView({ block: 'start' });
+    }
+    return selection;
   }
 
   function setMode(nextMode) {
@@ -886,7 +989,7 @@ export function createEvidenceView({ fixture: initialFixture, nav = { scope: 'gl
     if (!row) return;
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
-      select(row.dataset.artifactId);
+      selectFromIndex(row.dataset.artifactId);
       return;
     }
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
@@ -914,7 +1017,7 @@ export function createEvidenceView({ fixture: initialFixture, nav = { scope: 'gl
       selectedArtifactId, scopeKey: currentNav ? navKeyOf(currentNav) : null,
       filterQuery, filterPage };
     currentFixture = structuredClone(validateFixture(nextFixture));
-    previewCache.clear();
+    selectedPreview = null;
     scopeIndexCache.clear();
     scopeIndexPending = null;
     previewRevision += 1;
@@ -964,6 +1067,10 @@ export function createEvidenceView({ fixture: initialFixture, nav = { scope: 'gl
     setMode,
     setFilter,
     applyUpdate,
+    openPath(path) {
+      const entry = currentFixture.entries.find(candidate => candidate.path === path);
+      return entry ? selectFromIndex(entry.id) : select(null);
+    },
     focusRow(id) {
       const target = root.querySelector(`[data-artifact-id="${id}"]`);
       if (target) target.focus();

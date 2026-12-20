@@ -5,6 +5,8 @@ import os
 import subprocess
 from pathlib import Path
 
+import pytest
+
 
 PLUGIN_ROOT = Path(__file__).resolve().parent.parent
 HOOK = PLUGIN_ROOT / "scripts" / "hooks" / "user-prompt-submit.sh"
@@ -110,6 +112,21 @@ def test_related_active_state_persists_adaptive_and_preserves_unknown_fields(
     assert state["adaptive"] == directive["snapshot"]
     assert state["userField"] == {"nested": [1, 2, 3]}
     assert state["tasks"] == [{"id": "T1", "status": "pending", "future": True}]
+
+
+@pytest.mark.parametrize("prompt", (
+    "Could you please calculate the mean of these measurements?",
+    "I need you to reconcile the two invoice lists.",
+    "Summarise the attached meeting notes.",
+))
+def test_noncoding_prompt_is_direct_advice_in_a_workspace_without_git(
+    tmp_path: Path, prompt: str,
+) -> None:
+    directive = _run(tmp_path, _payload(tmp_path, prompt))
+
+    assert directive["decision"]["mode"] == "direct"
+    assert directive["dispatched"] == "inactive:revision-unavailable"
+    assert directive["persistence"] == "skipped:revision-unavailable"
 
 
 def test_unrelated_active_state_is_not_overwritten(tmp_path: Path) -> None:

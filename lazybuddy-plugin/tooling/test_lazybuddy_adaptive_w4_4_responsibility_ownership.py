@@ -166,7 +166,7 @@ def test_scenario_8_negative_dependent_work_does_not_spawn_parallel_implementers
 def test_scenario_9_orchestrated_ownership_has_one_implementation_owner():
     decision = classify_adaptive_decision(ORCHESTRATED_REQUEST, ORCHESTRATED_CONTEXT)
     assert decision["mode"] == "orchestrated"
-    assert decision["verification_level"] == "independent"
+    assert decision["verification_level"] == "standard"
     assert decision["approval_required"] is False
     for stage in decision["stages"]:
         owners = _owners_for_stage(stage, decision["responsibilities"])

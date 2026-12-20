@@ -3,17 +3,52 @@
 import json
 import os
 from pathlib import Path
+import re
+import stat
 import subprocess
 import sys
+from datetime import datetime, timezone
 
 from state_transaction import TransactionError, checked_target, locked, recover_locked
 from run_controller import read_object, save, timestamp
 
 
+def record_worker(root: Path, event: str, payload: dict) -> None:
+    if not root.is_dir() or root.is_symlink():
+        return
+    fields = {
+        "session_id": payload.get("session_id"),
+        "agent_id": payload.get("agent_id"),
+        "agent_type": payload.get("agent_type") or payload.get("agent_type_name"),
+    }
+    if any(not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:@/+-]{0,159}", value)
+           or re.fullmatch(r"sk-[A-Za-z0-9_-]{20,}", value) for value in fields.values()):
+        return
+    record = {
+        "event": event,
+        **fields,
+        "completion_authority": False,
+        "occurred_at": datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+    }
+    directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK
+        fd = os.open("native-subagent-events.jsonl", flags, 0o600, dir_fd=directory)
+        try:
+            info = os.fstat(fd)
+            if stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
+                os.write(fd, (json.dumps(record) + "\n").encode())
+        finally:
+            os.close(fd)
+    finally:
+        os.close(directory)
+
+
 def main() -> None:
     event, product = sys.argv[1:]
-    raw = sys.stdin.buffer.read(65537)
-    if len(raw) > 65536:
+    limit = 1048576 if event == "subagent_stop" else 65536
+    raw = sys.stdin.buffer.read(limit + 1)
+    if len(raw) > limit:
         raise ValueError("hook payload too large")
     payload = json.loads(raw)
     if not isinstance(payload, dict):
@@ -22,6 +57,13 @@ def main() -> None:
     if not isinstance(cwd, str):
         raise ValueError("cwd must be a string")
     root = Path(cwd).resolve() / (".lazy" + product)
+    if event in ("subagent_start", "subagent_stop"):
+        try:
+            record_worker(root, "SubagentStart" if event == "subagent_start" else "SubagentStop", payload)
+        except OSError:
+            pass  # Advisory logging must not suppress the existing run ledger.
+        if event == "subagent_stop":
+            return
     runs = root / "runs"
     if root.is_symlink() or runs.is_symlink() or not runs.is_dir():
         return

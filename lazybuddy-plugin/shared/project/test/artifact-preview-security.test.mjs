@@ -2,6 +2,21 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { renderArtifactPreview, sanitizeMarkdown } from '../artifacts/preview.mjs';
 
+for (const [extension, delimiter] of [['CSV', ','], ['tsv', '\t']]) {
+  test(`delimited ${extension} evidence uses the existing literal text preview`, async () => {
+    const content = `metric${delimiter}value\ncount${delimiter}=400+400\n`;
+    const bytes = Buffer.from(content);
+    const path = `research/count.${extension}`;
+    const result = await renderArtifactPreview('/unused', {
+      id: `artifact:${path}`, path, status: 'available', bytes: bytes.length,
+    }, { readFile: async () => ({ bytes }) });
+    assert.equal(result.kind, 'text');
+    assert.equal(result.available, true);
+    assert.equal(result.text.content, content);
+    assert.equal(result.text.truncated, false);
+  });
+}
+
 for (const [name, source] of [
   ['nested deletion', '<scr<script>discard</script>ipt>payload</script>'],
   ['repeated nested deletion', '<scr<scr<script>discard</script>ipt>discard</script>ipt>payload</script>'],

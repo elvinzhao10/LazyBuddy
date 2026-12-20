@@ -458,3 +458,24 @@ def test_non_git_revision_fails_closed(tmp_path: Path) -> None:
     }
     assert "snapshot" not in directive
     assert directive["persistence"] == "skipped:revision-unavailable"
+
+
+@pytest.mark.parametrize("extra,expected", [
+    ({}, "standard"),
+    ({"current_risk": "material"}, "independent"),
+    ({"currentRisk": "high"}, "independent"),
+    ({"risk_signals": ["material-user-impact"]}, "independent"),
+    ({"risk_signals": ["security-sensitive"]}, "independent"),
+    ({"scope_signals": ["external-decision-impact"]}, "independent"),
+])
+def test_hook_preserves_review_risk_for_parallel_artifacts(tmp_path, extra, expected):
+    # Given: non-code outputs in a real directory with no synthetic Git history.
+    project = _project(tmp_path, git=False)
+    payload = _payload(project, "Create two internal summaries from supplied notes.")
+    payload["adaptive_context"] = {"independent_workstreams": ["first", "second"], **extra}
+    # When: the shipped hook normalizes the context and selects workflows.
+    result = _run(project, payload)
+    # Then: risk survives normalization and only the low-risk case omits review.
+    assert result["decision"]["verificationLevel"] == expected
+    assert ("lazy-reviewer" in result["selection"]["workflowSurfaces"]) == (expected == "independent")
+    assert result["runtime"]["workflowSurfaces"] == []

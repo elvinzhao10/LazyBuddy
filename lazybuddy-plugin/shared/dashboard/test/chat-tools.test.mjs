@@ -174,7 +174,7 @@ test('pre-init project tool calls return the typed NOT_INITIALIZED hint and crea
   const tools = new Map(session.byId.get(2).result.tools.map(tool => [tool.name, tool]));
   const project = tools.get('project');
   assert.ok(project, `tools/list must declare the project tool: ${[...tools.keys()].join(', ')}`);
-  assert.deepEqual(project.inputSchema.required, ['action', 'project_id']);
+  assert.deepEqual(project.inputSchema.required, ['action']);
   assert.equal(project.inputSchema.properties.action.enum.includes('init'), false,
     'the chat tool must expose no init action — it can never create a project');
   for (const [id, action] of [[3, 'project.read'], [4, 'plan.create'], [5, 'project.context']]) {
@@ -474,4 +474,53 @@ test('a project.read result containing hostile instruction text remains inert da
   assert.equal(stateBefore.revision, 4, 'the read neither mutated state nor followed the injected instruction');
   t.diagnostic(JSON.stringify({ hostile_text_present_as: 'inert plan body data',
     envelope_keys: Object.keys(read).sort(), executed_anything: false, revision: stateBefore.revision }));
+});
+
+
+test('bound context discovery is read-only and refuses commands without a project binding', async t => {
+  const fresh = fixture(t, 'discovery-empty');
+  const discover = id => rpc(id, 'tools/call', { name: 'project', arguments: { action: 'project.context' } });
+  const before = manifest(fresh.root);
+  const empty = await mcpSession('discovery-empty', fresh.root, [discover(1)]);
+  assert.equal(payload(empty, 1).result.status, 'not_initialized');
+  assert.deepEqual(manifest(fresh.root), before);
+  const initialized = setupProject(t, 'discovery-bound');
+  const saved = manifest(initialized.root);
+  const result = await mcpSession('discovery-bound', initialized.root, [discover(1), rpc(2, 'tools/call', {
+    name: 'project', arguments: { action: 'source.edit', request: {} } })]);
+  const known = payload(result, 1).result;
+  assert.equal(known.status, 'ok');
+  assert.equal(known.project_id, PROJECT_ID);
+  assert.equal(known.revision, stateOf(initialized.root).revision);
+  assert.equal(known.sources.find(source => source.id === 'source:plan').accepted_sha256, initialized.planDigest);
+  assert.ok(result.byId.get(2).error);
+  assert.deepEqual(manifest(initialized.root), saved);
+});
+
+
+test('native visualize inserts and updates one title and rejects drift', async t => {
+  const { root, planPath, planDigest } = setupProject(t, 'visualize');
+  const registered = uiRun(root, 'cmd:visualize-plan', 'register_plan', { id: 'plan:visualize',
+    source: { source_id: 'source:plan', sha256: planDigest, anchor_id: 'document' }, declared_lifecycle: 'planned', baseline_refs: [] });
+  assert.equal(registered.json.receipt.status, 'saved');
+  const args = value => ({ project_id: PROJECT_ID, source_id: 'source:plan', authority: 'test:visualize',
+    widget: { type: 'metrics', title: 'Coverage', items: [{ label: 'Total', value, unit: 'h' }] } });
+  const call = (id, value) => rpc(id, 'tools/call', { name: 'visualize', arguments: args(value) });
+  const session = await mcpSession('visualize', root, [call(1, 20), call(2, 24)]);
+  const first = payload(session, 1).result;
+  const second = payload(session, 2).result;
+  assert.equal(first.receipt.status, 'saved');
+  assert.equal(first.edit_kind, 'insert_plan_widget');
+  assert.equal(second.receipt.status, 'saved');
+  assert.equal(second.edit_kind, 'set_plan_widget');
+  assert.equal(second.source_revision, first.source_revision + 1);
+  const text = readFileSync(planPath, 'utf8');
+  assert.equal(text.match(/"title":"Coverage"/g).length, 1);
+  assert.match(text, /"value":24/);
+  assert.equal(second.accepted_sha256, sha256Text(text));
+  writeFileSync(planPath, text + '\nChanged independently.\n');
+  const before = manifest(root);
+  const drift = await mcpSession('visualize-drift', root, [call(1, 30)]);
+  assert.equal(payload(drift, 1).result.reason, 'SOURCE_CHANGED');
+  assert.deepEqual(manifest(root), before);
 });

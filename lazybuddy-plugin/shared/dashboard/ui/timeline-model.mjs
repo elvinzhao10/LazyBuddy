@@ -78,7 +78,7 @@ export function parseAttemptObservations(observations) {
  *  measured overlaps, retry chains and peak concurrency. Deterministic for the same
  *  inputs. Open (not-yet-terminal) intervals extend to `asOf` for geometry only; their
  *  state stays the recorded stale/blocked/executing value. */
-export function timelineModel(attempts, { asOf } = {}) {
+export function timelineModel(attempts, { asOf, overlapLimit = Infinity } = {}) {
   if (!Array.isArray(attempts)) throw new TimelineModelError('ATTEMPTS_REQUIRED');
   const asOfMs = Date.parse(asOf ?? '');
   if (!Number.isFinite(asOfMs)) throw new TimelineModelError('AS_OF_REQUIRED');
@@ -112,29 +112,53 @@ export function timelineModel(attempts, { asOf } = {}) {
     };
   });
   const byId = new Map(intervals.map(interval => [interval.attemptId, interval]));
-  const start = intervals.length ? Math.min(...intervals.map(interval => interval.startMs)) : asOfMs;
-  const end = intervals.length ? Math.max(...intervals.map(interval => interval.renderedEndMs), asOfMs) : asOfMs;
+  const start = intervals[0]?.startMs ?? asOfMs;
+  const end = intervals.reduce((latest, interval) => Math.max(latest, interval.renderedEndMs), asOfMs);
+  const timed = intervals.filter(interval => interval.renderedEndMs > interval.startMs);
+  const ends = timed.map(interval => interval.renderedEndMs).sort((left, right) => left - right);
+  let ended = 0;
+  let overlapCount = 0;
+  let peakConcurrency = 0;
+  for (const [index, interval] of timed.entries()) {
+    while (ended < ends.length && ends[ended] <= interval.startMs) ended += 1;
+    const alreadyRunning = index - ended;
+    overlapCount += alreadyRunning;
+    peakConcurrency = Math.max(peakConcurrency, alreadyRunning + 1);
+  }
   const overlaps = [];
-  for (let outer = 0; outer < intervals.length; outer += 1) {
-    for (let inner = outer + 1; inner < intervals.length; inner += 1) {
-      const left = intervals[outer]; const right = intervals[inner];
-      const shared = Math.min(left.renderedEndMs, right.renderedEndMs) - Math.max(left.startMs, right.startMs);
-      if (shared > 0) overlaps.push({ a: left.attemptId, b: right.attemptId, laneA: left.lane, laneB: right.lane, ms: shared });
+  for (let outer = 0; outer < timed.length && overlaps.length < overlapLimit; outer += 1) {
+    const left = timed[outer];
+    for (let inner = outer + 1; inner < timed.length && overlaps.length < overlapLimit; inner += 1) {
+      const right = timed[inner];
+      if (right.startMs >= left.renderedEndMs) break;
+      const ms = Math.min(left.renderedEndMs, right.renderedEndMs) - right.startMs;
+      overlaps.push({ a: left.attemptId, b: right.attemptId, laneA: left.lane, laneB: right.lane, ms });
     }
   }
   const retryChains = intervals
     .filter(interval => interval.resumesAttemptId && byId.has(interval.resumesAttemptId))
     .map(interval => ({ from: interval.resumesAttemptId, to: interval.attemptId, lane: interval.lane }))
     .sort((left, right) => left.to.localeCompare(right.to));
-  let peakConcurrency = 0;
-  for (const interval of intervals) {
-    let concurrent = 0;
-    for (const other of intervals) {
-      if (Math.min(interval.renderedEndMs, other.renderedEndMs) > Math.max(interval.startMs, other.startMs)) concurrent += 1;
-    }
-    peakConcurrency = Math.max(peakConcurrency, concurrent);
-  }
-  return { asOfMs, lanes, intervals, extent: { startMs: start, endMs: end }, overlaps, retryChains, peakConcurrency };
+  return { asOfMs, lanes, intervals, extent: { startMs: start, endMs: end }, overlaps, overlapCount, retryChains, peakConcurrency };
+}
+
+/** Advance a clock after all recorded boundaries without rebuilding the lane and overlap model. */
+export function advanceTimelineModel(model, asOfMs) {
+  const latestBoundary = model.intervals.reduce((latest, interval) =>
+    Math.max(latest, interval.startMs, interval.endMs ?? -Infinity), -Infinity);
+  if (!Number.isFinite(asOfMs)) return null;
+  if (!model.intervals.some(interval => interval.open)) return model;
+  if (Math.min(model.asOfMs, asOfMs) <= latestBoundary) return null;
+  const open = new Set();
+  const intervals = model.intervals.map(interval => {
+    if (!interval.open) return interval;
+    open.add(interval.attemptId);
+    return { ...interval, renderedEndMs: asOfMs };
+  });
+  const elapsed = asOfMs - model.asOfMs;
+  const overlaps = model.overlaps.map(overlap => open.has(overlap.a) && open.has(overlap.b)
+    ? { ...overlap, ms: overlap.ms + elapsed } : overlap);
+  return { ...model, asOfMs, intervals, overlaps, extent: { ...model.extent, endMs: asOfMs } };
 }
 
 /** Left/width percentages for interval bars on the shared axis (0–100). */
@@ -154,7 +178,8 @@ export function timelineAxis(model, { ticks = 4 } = {}) {
   const points = [];
   for (let index = 0; index < ticks; index += 1) {
     const ms = model.extent.startMs + step * index;
-    points.push({ ms, percent: (index / (ticks - 1)) * 100, label: new Date(ms).toISOString().slice(11, 19) });
+    points.push({ ms, percent: (index / (ticks - 1)) * 100,
+      label: new Date(ms).toISOString().slice(11, step < 1000 ? 23 : 19) });
   }
   return points;
 }
