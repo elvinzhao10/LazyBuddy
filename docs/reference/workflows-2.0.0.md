@@ -58,7 +58,11 @@ The full project connector offers `visualize` for agents. It takes a discovered 
 
 Replace the illustrative identifiers and authority with the exact values from the trusted workspace. A uniquely titled widget is replaced on a later call. A missing, ambiguous or externally changed registered source requires reconciliation through the normal project route. Dashboard-only connectors expose service lifecycle operations; choose the full project connector to publish widgets through the native tool.
 
-## Paired research-to-build benchmark
+## Professional-work evaluation
+
+The [extended evaluation](evaluation-2.0.0.md) covers 25 public GDPval briefs, matched hosted sessions, independent rubric feedback, and a multi-stage correction and dashboard workflow. It reports quality, wall time, tokens, worker observations, and limitations. Use the smallest useful coordination pattern and add workers only where their independent outcomes justify the overhead.
+
+## Short research-to-build functional benchmark
 
 A native Kimi 2.10.0 session using GPT-5.4 through Magpie researched the same eight-site synthetic inputs as a general session, produced a functioning offline venue calculator, corrected its allocation when the brief changed, saved revisions, and produced a handover. Both arms used the same model, inputs, acceptance oracle and host. The general arm chose direct reads; the guided native arm launched three read-only workers.
 
